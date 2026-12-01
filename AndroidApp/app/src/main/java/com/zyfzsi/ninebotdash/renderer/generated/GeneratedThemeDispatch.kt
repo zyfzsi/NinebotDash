@@ -28,5 +28,6 @@ fun dispatchGeneratedTheme(
         DashboardTheme.VIRTUAL_COCKPIT -> drawVirtualCockpitTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.NAV_HUD -> drawNavHudTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.WARP_TUNNEL -> drawWarpTunnelTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.CLAUDE_CHAN -> drawClaudeChanTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }
