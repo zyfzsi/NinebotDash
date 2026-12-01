@@ -363,7 +363,16 @@ public func drawClaudeChanTheme(
     let bx = dMin(charX + charW * 0.78, hero.maxX - bubbleW - mPx(m, 6.0))
     let by = dMax(hero.minY + mPx(m, 4.0), charY + 6.0 * scale)
     let bob = dSin(t * 2.4) * mPx(m, 1.5)
-    canvas.drawPill(rect: DashRect(x: bx, y: by + bob, width: bubbleW, height: bubbleH), fill: rgba(255.0, 246.0, 236.0, 0.94), stroke: pal.accentPrimary, radius: bubbleH * 0.5)
+    // Frameless filled bubble (no stroke, Spec §3.1) with a small tail toward the head.
+    let bubble = DashPath()
+    bubble.addRoundedRect(DashRect(x: bx, y: by + bob, width: bubbleW, height: bubbleH), bubbleH * 0.5)
+    canvas.fillPath(path: bubble, color: rgba(255.0, 246.0, 236.0, 0.94))
+    let tail = DashPath()
+    tail.moveTo(bx + bubbleH * 0.5, by + bob + bubbleH * 0.7)
+    tail.lineTo(bx - bubbleH * 0.25, by + bob + bubbleH * 1.05)
+    tail.lineTo(bx + bubbleH * 0.95, by + bob + bubbleH * 0.95)
+    tail.close()
+    canvas.fillPath(path: tail, color: rgba(255.0, 246.0, 236.0, 0.94))
     canvas.drawText(
         text: line, x: bx + bubbleW * 0.5, y: by + bob + bubbleH * 0.5,
         size: mSp(m, 14.0), weight: DashFontWeight.bold, color: rgba(120.0, 56.0, 30.0), align: DashTextAlign.center
