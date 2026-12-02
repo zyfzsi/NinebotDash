@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +49,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import com.zyfzsi.ninebotdash.ble.NinebotRootCredentialImporter
+import com.zyfzsi.ninebotdash.ble.NinebotRootImportException
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialParser
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
@@ -80,12 +87,22 @@ fun BleSettingsSheet(
     onStopScan: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var snInput by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.sn ?: "") }
     var credInput by remember { mutableStateOf("") }
     var selectedMac by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.preferredDeviceAddress) }
     var selectedDeviceName by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.preferredDeviceName) }
+    var rootImportedSn by remember { mutableStateOf<String?>(null) }
+    var readingRootCredentials by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackError by remember { mutableStateOf(false) }
+
+    fun forgetImportedKey() {
+        if (rootImportedSn == null) return
+        rootImportedSn = null
+        credInput = ""
+        feedback = null
+    }
 
     var showScannerDialog by remember { mutableStateOf(false) }
     var showCredentialGuideDialog by remember { mutableStateOf(false) }
@@ -241,7 +258,16 @@ fun BleSettingsSheet(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = snInput,
-                    onValueChange = { snInput = it.uppercase() },
+                    onValueChange = {
+                        val nextSn = it.uppercase(Locale.US)
+                        if (nextSn.trim() != snInput.trim()) {
+                            selectedMac = null
+                            selectedDeviceName = null
+                            forgetImportedKey()
+                        }
+                        snInput = nextSn
+                    },
+                    enabled = !readingRootCredentials,
                     label = { Text("车辆 SN（14 位车架号 / 蓝牙名）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -252,9 +278,38 @@ fun BleSettingsSheet(
                         onStartScan()
                         showScannerDialog = true
                     },
+                    enabled = !readingRootCredentials,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("扫描附近九号车辆自动填入 SN", color = DashColors.Cyan)
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        readingRootCredentials = true
+                        feedback = null
+                        coroutineScope.launch {
+                            try {
+                                val credentials = NinebotRootCredentialImporter.read(context.applicationContext, snInput)
+                                snInput = credentials.sn
+                                credInput = credentials.bleKeyHex
+                                selectedMac = credentials.preferredDeviceAddress
+                                selectedDeviceName = credentials.preferredDeviceName
+                                rootImportedSn = credentials.sn
+                                feedback = "已读取车辆 SN 和离线凭证。保存后可连接车辆验证"
+                                feedbackError = false
+                            } catch (e: NinebotRootImportException) {
+                                feedback = e.message
+                                feedbackError = true
+                            } finally {
+                                readingRootCredentials = false
+                            }
+                        }
+                    },
+                    enabled = !readingRootCredentials,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (readingRootCredentials) "正在读取九号出行的记录…" else "从九号出行一键读取（Root）")
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
@@ -272,8 +327,10 @@ fun BleSettingsSheet(
                     value = credInput,
                     onValueChange = { credInput = it },
                     label = { Text("离线蓝牙凭证（粘贴 32 位或 64 位十六进制离线凭证）") },
-                    minLines = 3,
-                    maxLines = 5,
+                    enabled = !readingRootCredentials,
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (feedback != null) {
@@ -298,7 +355,7 @@ fun BleSettingsSheet(
                                     null
                                 }
                                 val matchedSelectedName = selectedDeviceName?.takeIf {
-                                    it.uppercase(Locale.US) == validSn
+                                    rootImportedSn == validSn || it.uppercase(Locale.US) == validSn
                                 }
                                 val creds = NinebotBLECredentials(
                                     sn = validSn,
@@ -310,6 +367,7 @@ fun BleSettingsSheet(
                                 onSaveCredentials(creds)
                                 snInput = creds.normalizedSN
                                 credInput = ""
+                                rootImportedSn = null
                                 feedback = "已加密保存离线蓝牙凭证（SN：${creds.normalizedSN}）"
                                 feedbackError = false
                             } catch (e: Exception) {
@@ -317,18 +375,20 @@ fun BleSettingsSheet(
                                 feedbackError = true
                             }
                         },
+                        enabled = !readingRootCredentials,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
                     ) {
                         Text("保存到本机", fontWeight = FontWeight.Bold)
                     }
                     if (state.bleCredentials != null) {
-                        OutlinedButton(onClick = {
+                        OutlinedButton(enabled = !readingRootCredentials, onClick = {
                             onClearCredentials()
                             snInput = ""
                             credInput = ""
                             selectedMac = null
                             selectedDeviceName = null
+                            rootImportedSn = null
                             feedback = "已清除本机离线凭证"
                             feedbackError = false
                         }) {
@@ -461,7 +521,7 @@ fun BleSettingsSheet(
                 AnimatedVisibility(visible = showUsageGuide) {
                     Text(
                         "\n1. 不配置蓝牙凭证也可直接使用：App 会自动通过手机定位显示车速。\n" +
-                            "2. 离线凭证由用户自行准备（可点击上方「如何获取蓝牙凭证？」查看免费开源项目指路，风险自负），仅加密存于本机安全存储中，绝不上传或写入日志。\n" +
+                            "2. 离线凭证可从九号出行读取（需要 Root），也可手动输入。保存后会加密存于本机，凭证不上传或写入日志。\n" +
                             "3. 蓝牙连接仅读取数据，不会修改任何车辆参数；使用前请关闭官方「九号出行」后台避免抢连。",
                         color = DashColors.TextSecondary,
                         fontSize = 12.sp,
@@ -496,7 +556,13 @@ fun BleSettingsSheet(
                                     .clickable {
                                         val rawName = dev.name.trim()
                                         val candidate = rawName.uppercase(Locale.US)
-                                        if (dev.looksLikeNinebotSN || snInput.isBlank()) {
+                                        val useScannedSn = dev.looksLikeNinebotSN || snInput.isBlank()
+                                        if (!dev.id.equals(selectedMac, ignoreCase = true) ||
+                                            (useScannedSn && candidate != snInput.trim())
+                                        ) {
+                                            forgetImportedKey()
+                                        }
+                                        if (useScannedSn) {
                                             snInput = candidate
                                         }
                                         selectedDeviceName = rawName.takeIf { it.isNotEmpty() }
@@ -543,7 +609,7 @@ fun BleSettingsSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "本应用仅支持离线导入蓝牙凭证，不内置提取功能。如需自行获取本车蓝牙凭证，安卓端暂可参考以下第三方开源项目：",
+                        "如果无法使用 Root 读取或九号出行没有保存可读取的离线凭证，可参考以下第三方开源项目获取本车的凭证，再手动导入。",
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp
                     )
