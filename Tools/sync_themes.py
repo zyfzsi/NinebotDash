@@ -1579,6 +1579,34 @@ def transpile_swift_theme(source: str, filename: str) -> str:
     return "\n".join(out) + "\n"
 
 
+# Modified 2026-12-02: Android media backgrounds.
+# Only the Android output gains a wallpaper layer; preserve the original Swift themes.
+def add_android_wallpaper_hooks(content: str, name: str, entry: str) -> str:
+    pattern = r"(?m)^    canvas\.fillRect\(\s*rect = DashRect\(x = 0\.0, y = 0\.0, width = (sp|ctx\.screen)\.width, height = \1\.height\), color = .+\)$"
+    offset = content.index("fun " + entry + "(")
+    body = content[offset:]
+    body, n = re.subn(pattern, lambda m: m[0].replace("fillRect", "drawThemeBackground", 1), body, count=1)
+    # Future themes can use a different backdrop structure without breaking theme sync.
+    if not n:
+        return content
+    secondary = {
+        "CyberSportTheme.kt": "canvas.fillLinearGradient( rect = wr,",
+        "TrackProTheme.kt": "canvas.fillLinearGradient( rect = wr,",
+        "MotoSportTheme.kt": "canvas.fillLinearGradient( rect = wr,",
+        "HyperdriveTheme.kt": "canvas.fillLinearGradient( rect = work,",
+        "KinetikRaceTheme.kt": "canvas.fillLinearGradient( rect = work,",
+        "WarpTunnelTheme.kt": "canvas.fillLinearGradient( rect = work,",
+        "PocketArcadeTheme.kt": "pocketBackdrop(canvas,",
+        "CoinOpTheme.kt": "coinBackdrop(canvas,",
+        "WindlineTheme.kt": "windCircuit(canvas)",
+        "OrbitalPostTheme.kt": "orbitBackground(canvas)",
+    }.get(name)
+    if secondary:
+        line = "    " + secondary
+        body = body.replace(line, "    if (!canvas.hasCustomThemeBackground) " + secondary, 1)
+    return "// Modified 2026-12-03: Android media backgrounds.\n" + content[:offset] + body
+
+
 def sync_or_check_file(path: str, content: str, check: bool, drifted: list[str]) -> bool:
     existing = ""
     if os.path.exists(path):
@@ -1685,6 +1713,9 @@ def main() -> int:
         kt_name = basename[:-6] + ".kt"
         dst_path = os.path.join(DST_DIR, kt_name)
         kt_text = transpile_swift_theme(sources_by_rel[rel_path], rel_path)
+        entry = next((t["entry"] for t in themes if t["relPath"] == rel_path), None)
+        if entry:
+            kt_text = add_android_wallpaper_hooks(kt_text, kt_name, entry)
         sync_or_check_file(dst_path, kt_text, args.check, drifted)
 
     for existing_kt in sorted(os.listdir(DST_DIR)):

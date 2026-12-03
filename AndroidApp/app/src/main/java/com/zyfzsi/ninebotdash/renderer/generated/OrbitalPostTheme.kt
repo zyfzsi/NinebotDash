@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 cixiangtao
 // SPDX-License-Identifier: GPL-3.0-only
 // See NOTICE for the NinebotDash engine attribution.
@@ -272,12 +273,12 @@ fun drawOrbitalPostTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: 
     val right = if (lowerCard) stage.lowerRightSlot.rect.maxX else work.maxX
     val sx = (right - left) / 848.0
     val sy = work.height / 432.0
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
     canvas.save()
     canvas.clipOutKeepouts()
     canvas.save()
     canvas.scale(sx = ctx.screen.width / 848.0, sy = ctx.screen.height / 480.0)
-    orbitBackground(canvas)
+    if (!canvas.hasCustomThemeBackground) orbitBackground(canvas)
     canvas.restore()
     canvas.save()
     canvas.translate(dx = left, dy = work.y - 48.0 * sy)

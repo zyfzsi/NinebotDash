@@ -1,10 +1,15 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
 
 package com.zyfzsi.ninebotdash.ui
 
+import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -56,6 +61,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
@@ -73,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +88,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -121,12 +130,14 @@ import com.zyfzsi.ninebotdash.core.telemetry.ThemeStyleTag
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
+import com.zyfzsi.ninebotdash.renderer.ThemeBackgroundStore
 import java.util.Calendar
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -360,7 +371,7 @@ fun ThemeGalleryPage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val liveRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
-    val thumbRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
+    val thumbRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext, allowCustomBackgrounds = false) }
     val liveMutex = remember { Mutex() }
     val thumbMutex = remember { Mutex() }
     val simulator = remember { DemoRideSimulator() }
@@ -377,6 +388,40 @@ fun ThemeGalleryPage(
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showDetailSheet by remember { mutableStateOf(false) }
     var isZoomed by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    val appContext = context.applicationContext
+    var pendingBackgroundTheme by rememberSaveable { mutableStateOf<DashboardTheme?>(null) }
+    var backgroundRevision by remember { mutableIntStateOf(0) }
+    var backgroundBusy by remember { mutableStateOf(false) }
+    var backgroundMenuOpen by remember(inspectedTheme) { mutableStateOf(false) }
+    var backgroundError by remember { mutableStateOf<DashboardTheme?>(null) }
+    val (hasBackground, showWhole) = remember(inspectedTheme, backgroundRevision) {
+        ThemeBackgroundStore.hasImage(appContext, inspectedTheme) to
+            ThemeBackgroundStore.showWhole(appContext, inspectedTheme)
+    }
+
+    fun changeBackground(target: DashboardTheme, action: () -> Boolean) {
+        backgroundBusy = true
+        backgroundError = null
+        scope.launch {
+            try {
+                val ok = withContext(Dispatchers.IO) { action() }
+                backgroundError = if (ok) null else target
+                backgroundRevision++
+            } finally {
+                backgroundBusy = false
+            }
+        }
+    }
+
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pendingBackgroundTheme
+        pendingBackgroundTheme = null
+        if (target != null && uri != null) {
+            changeBackground(target) { ThemeBackgroundStore.importImage(appContext, target, uri) }
+        }
+    }
 
     var isResumed by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -399,44 +444,40 @@ fun ThemeGalleryPage(
         }
     }
 
-    // Live / static pinned preview renderer (strictly paused whenever tab is hidden or app paused).
-    val shouldAnimate = isActiveTab && isSimulatingRide && isResumed
-    LaunchedEffect(inspectedTheme, previewScenario, previewScreen, showKeepoutGuides, shouldAnimate, isActiveTab) {
+    // The pinned preview plays the media even when ride simulation is off, and pauses
+    // repeating frames whenever the app or gallery is hidden.
+    LaunchedEffect(inspectedTheme, previewScenario, previewScreen, showKeepoutGuides,
+        isSimulatingRide, isResumed, isActiveTab, backgroundRevision) {
         if (!isActiveTab) return@LaunchedEffect
-        if (shouldAnimate) {
-            var lastNs = System.nanoTime()
-            while (isActive) {
-                val nowNs = System.nanoTime()
-                val dt = ((nowNs - lastNs) / 1_000_000_000.0).coerceIn(0.016, 0.12)
-                lastNs = nowNs
-                val rendered = withContext(Dispatchers.Default) {
-                    liveMutex.withLock {
-                        val snap = previewScenario.makeSimulatedSnapshot(simulator, dt)
-                        liveRenderer.renderStandaloneBitmap(
-                            snapshot = snap,
-                            theme = inspectedTheme,
-                            screenProfile = previewScreen.profile,
-                            drawKeepoutGuides = showKeepoutGuides
-                        )
-                    }
-                }
-                previewBitmap = rendered
-                delay(50L)
-            }
-        } else {
-            val snap = previewScenario.makeStaticSnapshot()
-            val rendered = withContext(Dispatchers.Default) {
+        val theme = inspectedTheme
+        val scenario = previewScenario
+        val profile = previewScreen.profile
+        val guides = showKeepoutGuides
+        val shouldSimulate = isSimulatingRide && isResumed
+        val mediaInterval = if (isResumed) withContext(Dispatchers.IO) {
+            ThemeBackgroundStore.frameInterval(appContext, theme)
+        } else null
+        val interval = if (shouldSimulate) minOf(50L, mediaInterval ?: 50L) else mediaInterval
+        val staticSnapshot = scenario.makeStaticSnapshot()
+        var lastMs = SystemClock.uptimeMillis()
+        var nextFrame = lastMs
+        do {
+            val now = SystemClock.uptimeMillis()
+            val delta = ((now - lastMs) / 1_000.0).coerceIn(0.016, 0.12)
+            lastMs = now
+            previewBitmap = withContext(Dispatchers.Default) {
                 liveMutex.withLock {
-                    liveRenderer.renderStandaloneBitmap(
-                        snapshot = snap,
-                        theme = inspectedTheme,
-                        screenProfile = previewScreen.profile,
-                        drawKeepoutGuides = showKeepoutGuides
-                    )
+                    val snapshot = if (shouldSimulate) scenario.makeSimulatedSnapshot(simulator, delta) else staticSnapshot
+                    liveRenderer.renderStandaloneBitmap(snapshot, theme, profile, guides)
                 }
             }
-            previewBitmap = rendered
-        }
+            if (interval != null) {
+                nextFrame += interval
+                val current = SystemClock.uptimeMillis()
+                if (nextFrame <= current) nextFrame += ((current - nextFrame) / interval + 1) * interval
+                delay(nextFrame - current)
+            }
+        } while (interval != null && isActive)
     }
 
     // Half-resolution RGB_565 static thumbnail warmer (~200 KB/theme, never re-runs during ride simulation).
@@ -571,7 +612,55 @@ fun ThemeGalleryPage(
                     canStep = filteredThemes.size > 1,
                     onPrev = { stepTheme(-1) },
                     onNext = { stepTheme(1) },
-                    onZoom = { isZoomed = true }
+                    onZoom = { isZoomed = true },
+                    backgroundControl = {
+                        Box {
+                            TextButton(
+                                enabled = !backgroundBusy && pendingBackgroundTheme == null,
+                                onClick = { backgroundMenuOpen = true },
+                                contentPadding = PaddingValues(horizontal = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (backgroundBusy) "正在处理…" else "背景设置", fontSize = 12.sp)
+                            }
+                            DropdownMenu(expanded = backgroundMenuOpen, onDismissRequest = { backgroundMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (hasBackground) "更换背景图片 / 视频" else "选择背景图片 / 视频") },
+                                    onClick = {
+                                        backgroundMenuOpen = false
+                                        backgroundError = null
+                                        pendingBackgroundTheme = inspectedTheme
+                                        try {
+                                            backgroundPicker.launch(arrayOf("image/*", "video/mp4", "application/octet-stream"))
+                                        } catch (_: ActivityNotFoundException) {
+                                            pendingBackgroundTheme = null
+                                            backgroundError = inspectedTheme
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (showWhole) "改为等比铺满" else "改为显示全图") },
+                                    enabled = hasBackground,
+                                    onClick = {
+                                        backgroundMenuOpen = false
+                                        ThemeBackgroundStore.setShowWhole(appContext, inspectedTheme, !showWhole)
+                                        backgroundRevision++
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("恢复默认背景") },
+                                    enabled = hasBackground,
+                                    onClick = {
+                                        backgroundMenuOpen = false
+                                        val theme = inspectedTheme
+                                        changeBackground(theme) { ThemeBackgroundStore.reset(appContext, theme) }
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    hasBackgroundError = backgroundError == inspectedTheme
                 )
             }
 
@@ -734,7 +823,9 @@ private fun GalleryPreviewStage(
     canStep: Boolean,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    onZoom: () -> Unit
+    onZoom: () -> Unit,
+    backgroundControl: @Composable () -> Unit,
+    hasBackgroundError: Boolean
 ) {
     Surface(
         color = DashColors.CardSurface,
@@ -908,6 +999,13 @@ private fun GalleryPreviewStage(
                             uncheckedBorderColor = Color(0x33FFFFFF)
                         )
                     )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                backgroundControl()
+                if (hasBackgroundError) {
+                    Text("背景未能保存。请选择受支持的图片、GIF 或 MP4。", color = DashColors.Red, fontSize = 12.sp)
                 }
             }
 

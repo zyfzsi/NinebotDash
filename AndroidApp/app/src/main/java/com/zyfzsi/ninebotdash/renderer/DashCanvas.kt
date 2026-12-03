@@ -1,3 +1,4 @@
+// Modified 2026-12-02: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -330,6 +331,8 @@ interface DashCanvas {
     }
     fun setShadow(blur: Double, color: DashColor)
     fun clearShadow()
+    val hasCustomThemeBackground: Boolean get() = false
+    fun drawThemeBackground(rect: DashRect, color: DashColor) = fillRect(rect, color)
     fun fillRect(rect: DashRect, color: DashColor)
     fun fillPath(path: DashPath, color: DashColor)
     fun strokePath(

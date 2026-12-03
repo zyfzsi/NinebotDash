@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 cixiangtao
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -402,10 +403,10 @@ fun drawPocketArcadeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX:
     val footer = pocketBox(work, 0.0, 0.824, 1.0, 0.176)
     val rider = pocketSideSlot(work, footer, ctx.screen, stage.navDockedLeft)
     val readings = pocketSideSlot(work, footer, ctx.screen, !stage.navDockedLeft)
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
     canvas.save()
     canvas.clipOutKeepouts()
-    pocketBackdrop(canvas, work, footer, dMax(3.0, toDouble(roundInt(mPx(ctx.metrics, 7.0)))))
+    if (!canvas.hasCustomThemeBackground) pocketBackdrop(canvas, work, footer, dMax(3.0, toDouble(roundInt(mPx(ctx.metrics, 7.0)))))
 
     val screen = pocketArcadeCabinet(canvas, pocketBox(work, 1.0 / 3.0, 0.014, 1.0 / 3.0, 0.798))
     val speedAvailable = s.isSimulated || s.telemetrySource == TelemetrySource.DEMO || (if (s.telemetrySource == TelemetrySource.GPS_IMU) s.hasGPSFix else s.bleConnected)

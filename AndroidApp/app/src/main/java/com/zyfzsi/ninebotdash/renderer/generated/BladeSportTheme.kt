@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -155,7 +156,7 @@ fun drawBladeSportTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
     val m = ctx.metrics
 
     // Pure pitch-black base across full screen
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
 
     canvas.save()
     canvas.clipOutKeepouts()

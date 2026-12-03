@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -285,7 +286,7 @@ fun drawKinetikRaceTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: 
     val pulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 2.2)
 
     // 1. Pure pitch-black base so keepout zones stay strictly R+G+B == 0
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -295,7 +296,7 @@ fun drawKinetikRaceTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: 
     canvas.clipPath(path = cockpit)
 
     val work = stage.workRect
-    canvas.fillLinearGradient( rect = work, x1 = work.minX, y1 = work.minY, x2 = work.maxX, y2 = work.maxY, colors = listOf(rgba(11.0, 8.0, 12.0), rgba(8.0, 6.0, 9.0), rgba(15.0, 8.0, 13.0)), locations = listOf(0.0, 0.55, 1.0) )
+    if (!canvas.hasCustomThemeBackground) canvas.fillLinearGradient( rect = work, x1 = work.minX, y1 = work.minY, x2 = work.maxX, y2 = work.maxY, colors = listOf(rgba(11.0, 8.0, 12.0), rgba(8.0, 6.0, 9.0), rgba(15.0, 8.0, 13.0)), locations = listOf(0.0, 0.55, 1.0) )
 
     // Subtle dark architectural blueprint grid
     val gridStep = dMax(20.0, mPx(m, 36.0))

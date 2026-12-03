@@ -1,3 +1,4 @@
+// Modified 2026-12-02: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -31,7 +32,10 @@ import kotlin.math.roundToInt
  * Reactive themes draw natively at `screenProfile.width x screenProfile.height` (zero letterboxing);
  * unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
  */
-class AndroidDashboardRenderer(private val appContext: Context? = null) {
+class AndroidDashboardRenderer(
+    private val appContext: Context? = null,
+    private val allowCustomBackgrounds: Boolean = true
+) {
     companion object {
         const val WIDTH = 848
         const val HEIGHT = 480
@@ -43,12 +47,16 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
     private val nitroFX = NitroOverlayFXState()
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
+    internal fun currentMapBackdrop(): Bitmap? = dynamicMapBackdrop
     private val spriteCache = HashMap<String, Bitmap>()
     private val missingSprites = HashSet<String>()
     private var bitmap: Bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     private var rawCanvas: Canvas = Canvas(bitmap)
     private val dashCanvas = AndroidDashCanvas(rawCanvas, DashScreenProfile.FIVE_INCH) { name -> loadSprite(name) }
     private val jpegBuffer = ByteArrayOutputStream(65_536)
+
+    var lastFrameHadCustomBackground: Boolean = false
+        private set
 
     fun setDynamicMapBackdrop(bitmap: Bitmap?) {
         dynamicMapBackdrop = bitmap
@@ -96,6 +104,13 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
 
         rawCanvas.drawColor(Color.BLACK)
         dashCanvas.bind(rawCanvas, screenProfile)
+        dashCanvas.themeBackground = if (allowCustomBackgrounds) {
+            appContext?.let { ThemeBackgroundStore.bitmap(it, theme) }
+        } else null
+        lastFrameHadCustomBackground = dashCanvas.hasCustomThemeBackground
+        dashCanvas.showWholeThemeBackground = lastFrameHadCustomBackground && appContext?.let {
+            ThemeBackgroundStore.showWhole(it, theme)
+        } == true
 
         stepNitroOverlayFX(nitroFX, snapshot, theme.rawValue)
         val nitroFullyOpaque = nitroFX.takeoverMix >= 0.998

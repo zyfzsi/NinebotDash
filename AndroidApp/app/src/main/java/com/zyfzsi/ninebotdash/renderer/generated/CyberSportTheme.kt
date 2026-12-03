@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -57,13 +58,13 @@ fun drawCyberSportTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
     val sp = ctx.screen
 
     // Pure black outer canvas keeps all native keep-out zones strictly R+G+B == 0
-    canvas.fillRect( rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = rgba(0.0, 0.0, 0.0) )
+    canvas.drawThemeBackground( rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = rgba(0.0, 0.0, 0.0) )
 
     canvas.save()
     canvas.clipOutKeepouts()
 
     val wr = stage.workRect
-    canvas.fillLinearGradient( rect = wr, x1 = wr.midX, y1 = wr.minY, x2 = wr.midX, y2 = wr.maxY, colors = listOf(rgba(8.0, 12.0, 22.0), rgba(5.0, 7.0, 13.0)) )
+    if (!canvas.hasCustomThemeBackground) canvas.fillLinearGradient( rect = wr, x1 = wr.midX, y1 = wr.minY, x2 = wr.midX, y2 = wr.maxY, colors = listOf(rgba(8.0, 12.0, 22.0), rgba(5.0, 7.0, 13.0)) )
 
     val heroR = stage.upperHeroSlot.rect
     val dialCx = heroR.midX

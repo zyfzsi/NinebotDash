@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 cixiangtao
 // SPDX-License-Identifier: GPL-3.0-only
 // See NOTICE for the NinebotDash engine attribution.
@@ -269,13 +270,13 @@ fun drawWindlineTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Rea
     val right = if (lowerCard) stage.lowerRightSlot.rect.maxX else work.maxX
     val sx = (right - left) / 848.0
     val sy = work.height / 432.0
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
     canvas.save()
     canvas.clipOutKeepouts()
     canvas.save()
     canvas.translate(dx = left, dy = work.y - 48.0 * sy)
     canvas.scale(sx = sx, sy = sy)
-    windCircuit(canvas)
+    if (!canvas.hasCustomThemeBackground) windCircuit(canvas)
     canvas.save()
     if (!stage.navDockedLeft) {
         canvas.translate(dx = 558.0, dy = 0.0)

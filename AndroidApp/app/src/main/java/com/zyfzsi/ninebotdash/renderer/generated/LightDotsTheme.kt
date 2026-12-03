@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 shaun071212-cell <https://github.com/shaun071212-cell>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -228,7 +229,7 @@ fun drawLightDotsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Re
     val m = ctx.metrics
     val sp = ctx.screen
 
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
     canvas.save()
     canvas.clipOutKeepouts()
 

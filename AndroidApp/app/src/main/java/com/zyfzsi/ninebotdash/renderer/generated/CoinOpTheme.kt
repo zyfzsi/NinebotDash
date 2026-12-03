@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 cixiangtao
 // SPDX-License-Identifier: GPL-3.0-only
 // See NOTICE for the NinebotDash engine attribution.
@@ -425,10 +426,10 @@ fun drawCoinOpTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: React
     val stage = resolveResponsiveStage(ctx = ctx, policy = UpperLayoutPolicy.EXPAND_HERO_WHEN_NO_NAV)
     val work = stage.workRect
     val footer = coinBox(work, 0.0, 0.86, 1.0, 0.14)
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = ctx.screen.width, height = ctx.screen.height), color = rgba(0.0, 0.0, 0.0))
     canvas.save()
     canvas.clipOutKeepouts()
-    coinBackdrop(canvas, work, footer, dMax(3.0, toDouble(roundInt(mPx(ctx.metrics, 6.0)))))
+    if (!canvas.hasCustomThemeBackground) coinBackdrop(canvas, work, footer, dMax(3.0, toDouble(roundInt(mPx(ctx.metrics, 6.0)))))
     val face = coinCabinet(canvas, coinBox(work, 0.286, 0.012, 0.428, 0.827))
     val validSpeed = s.isSimulated || s.telemetrySource == TelemetrySource.DEMO || (if (s.telemetrySource == TelemetrySource.GPS_IMU) s.hasGPSFix else s.bleConnected)
     val hasSpeed = validSpeed && s.speedKmh >= 0.0

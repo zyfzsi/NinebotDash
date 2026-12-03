@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -266,7 +267,7 @@ fun drawWarpTunnelTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
     val redPulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 1.9)
 
     // 1. Pure pitch-black outer canvas so every keep-out zone stays strictly R+G+B == 0
-    canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
+    canvas.drawThemeBackground(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -309,7 +310,7 @@ private fun drawWarpTunnelScene(canvas: DashCanvas, coreCx: Double, coreCy: Doub
     canvas.save()
     canvas.clipRect(rect = work)
 
-    canvas.fillLinearGradient( rect = work, x1 = work.midX, y1 = work.minY, x2 = work.midX, y2 = work.maxY, colors = listOf(rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)), locations = listOf(0.0, 0.42, 1.0) )
+    if (!canvas.hasCustomThemeBackground) canvas.fillLinearGradient( rect = work, x1 = work.midX, y1 = work.minY, x2 = work.midX, y2 = work.maxY, colors = listOf(rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)), locations = listOf(0.0, 0.42, 1.0) )
 
     val nebulaAlpha = 0.24 + 0.22 * fx.warpSurge + 0.06 * idleBreath + 0.14 * fx.redlineGlow * redPulse
     canvas.drawRadialGradient( cx = vpX, cy = vpY, radius = work.width * 0.50, colors = listOf(withAlpha(accent, dMin(0.60, nebulaAlpha)), withAlpha(farAccent, dMin(0.30, nebulaAlpha * 0.48)), rgba(2.0, 6.0, 18.0, 0.0)), locations = listOf(0.0, 0.44, 1.0) )

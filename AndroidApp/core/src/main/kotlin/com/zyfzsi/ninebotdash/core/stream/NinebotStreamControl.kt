@@ -1,3 +1,4 @@
+// Modified 2026-12-02: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -240,7 +241,9 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         theme: DashboardTheme,
         uptime: Double,
         antiPreempt: Boolean = false,
-        antiPreemptInterval: Double = 0.2
+        antiPreemptInterval: Double = 0.2,
+        animatedBackground: Boolean = false,
+        videoBackground: Boolean = false
     ): Boolean {
         val speed = max(0.0, snapshot.speedKmh)
         val watts = snapshot.vehiclePowerWatts ?: 0.0
@@ -334,6 +337,11 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         }
         if (antiPreempt) {
             effectiveIdleInterval = min(effectiveIdleInterval, max(0.2, antiPreemptInterval))
+        } else if (videoBackground) {
+            // Leave actual transmission FPS to the dashboard-model cap and congestion control.
+            effectiveIdleInterval = min(effectiveIdleInterval, 0.095)
+        } else if (animatedBackground) {
+            effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
         }
         val dueKeepalive = (uptime - lastSentUptime) >= effectiveIdleInterval
         val stateChanged = (lastSentState != current)

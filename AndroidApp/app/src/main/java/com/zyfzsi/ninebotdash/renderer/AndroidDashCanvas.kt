@@ -1,3 +1,4 @@
+// Modified 2026-12-02: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -142,6 +143,48 @@ class AndroidDashCanvas(
 
     override fun clearShadow() {
         currentShadow = null
+    }
+
+    var themeBackground: Bitmap? = null
+    var showWholeThemeBackground: Boolean = false
+    private val wallpaperPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 105 }
+    private val wallpaperRect = RectF()
+    private var lastSourceWidth = 0
+    private var lastSourceHeight = 0
+    private var lastShowWhole = false
+    private var lastWallpaperScreen: DashScreenProfile? = null
+    private var wallpaperWidth = 0f
+    private var wallpaperHeight = 0f
+
+    override val hasCustomThemeBackground: Boolean get() = themeBackground != null
+
+    override fun drawThemeBackground(rect: DashRect, color: DashColor) {
+        fillRect(rect, color)
+        val photo = themeBackground ?: return
+        val w = rect.width.toFloat()
+        val h = rect.height.toFloat()
+        if (lastSourceWidth != photo.width || lastSourceHeight != photo.height ||
+            wallpaperWidth != w || wallpaperHeight != h || lastShowWhole != showWholeThemeBackground ||
+            lastWallpaperScreen != screen) {
+            val crop = if (showWholeThemeBackground) wholeBackgroundCrop(photo.width, photo.height, screen)
+            else backgroundCrop(photo.width, photo.height, w, h)
+            wallpaperRect.set(crop.left, crop.top, crop.right, crop.bottom)
+            lastSourceWidth = photo.width
+            lastSourceHeight = photo.height
+            lastShowWhole = showWholeThemeBackground
+            lastWallpaperScreen = screen
+            wallpaperWidth = w
+            wallpaperHeight = h
+        }
+        val restore = canvas.save()
+        try {
+            clipOutKeepouts()
+            canvas.translate(rect.minX.toFloat(), rect.minY.toFloat())
+            // Original light/dark palette stays below the photo; widgets always draw afterward.
+            canvas.drawBitmap(photo, null, wallpaperRect, wallpaperPaint)
+        } finally {
+            canvas.restoreToCount(restore)
+        }
     }
 
     override fun fillRect(rect: DashRect, color: DashColor) {

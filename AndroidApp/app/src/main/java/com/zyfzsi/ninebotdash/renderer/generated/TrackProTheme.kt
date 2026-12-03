@@ -1,3 +1,4 @@
+// Modified 2026-12-03: Android media backgrounds.
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -58,13 +59,13 @@ fun drawTrackProTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Rea
     val sp = ctx.screen
 
     // Pure black outer canvas keeps native keepouts strictly R+G+B == 0
-    canvas.fillRect( rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = rgba(0.0, 0.0, 0.0) )
+    canvas.drawThemeBackground( rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = rgba(0.0, 0.0, 0.0) )
 
     canvas.save()
     canvas.clipOutKeepouts()
 
     val wr = stage.workRect
-    canvas.fillLinearGradient( rect = wr, x1 = wr.minX, y1 = wr.minY, x2 = wr.maxX, y2 = wr.maxY, colors = listOf(rgba(10.0, 11.0, 14.0), rgba(4.0, 5.0, 7.0)) )
+    if (!canvas.hasCustomThemeBackground) canvas.fillLinearGradient( rect = wr, x1 = wr.minX, y1 = wr.minY, x2 = wr.maxX, y2 = wr.maxY, colors = listOf(rgba(10.0, 11.0, 14.0), rgba(4.0, 5.0, 7.0)) )
 
     // 1. Dynamic Navigation Viewport (mounts in-place & mirrors automatically on top-left keepout!)
     drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = pal, frameStyle = NavFrameStyle.SPORT_BEZEL )
