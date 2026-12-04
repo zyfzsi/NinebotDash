@@ -78,6 +78,7 @@ public final class NinebotStreamer {
     private var heartbeatSentAt: [UInt32: Double] = [:]
     private var lastHeartbeatReply: Double?
     private var lastAcceptedJpegHeartbeatSentAt: Double = -.infinity
+    private var fourThreeUses20BHeartbeat: Bool = false
     private var smoothedRttMs: Double = 0
     private var windowPeakRttMs: Double = 0
     private var lastKeyframeTime: Double = -.infinity
@@ -283,6 +284,28 @@ public final class NinebotStreamer {
     ) -> Bool {
         guard !unsupportedDashboardDetected, let lastHeartbeatReply else { return false }
         return (now - lastHeartbeatReply) < jpegReplyTimeoutSec
+    }
+
+    /// 2026 4.3-inch dashboards (e.g. Mz130 / N385) answer 5013 probes with the 20-byte RTCP format
+    /// (`85 CC 00 04 ... 02`) and require the 20-byte mode-2 heartbeat to enter video projection when
+    /// the official app is in simple/TBT navigation. Legacy `"mpv"` 4.3-inch dashboards keep 16B probes.
+    public static func shouldUpgradeFourThreeTo20BHeartbeat(
+        activeModel: NinebotDashboardModel,
+        replyIs20B: Bool,
+        alreadyUpgraded: Bool
+    ) -> Bool {
+        activeModel == .fourThreeInch && replyIs20B && !alreadyUpgraded
+    }
+
+    public static func makeActiveHeartbeatPacket(
+        model: NinebotDashboardModel,
+        counter: UInt32,
+        fourThreeUses20BHeartbeat: Bool
+    ) -> Data {
+        if model.codec == .jpegUDP && !fourThreeUses20BHeartbeat {
+            return NinebotJPEGPacketizer.makeHeartbeat(counter: counter)
+        }
+        return NinebotPacketizer.makeHeartbeat(counter: counter)
     }
 
     /// Sends the 72-byte 4.3-inch RTCP SR+BYE teardown packet only when a live heartbeat session is active.
@@ -524,7 +547,11 @@ public final class NinebotStreamer {
             var occupied: [String] = []
             if vSock.fellBackToEphemeralPort { occupied.append("\(videoPort)") }
             if cSock.fellBackToEphemeralPort { occupied.append("\(controlPort)") }
-            conflictMsg = "检测到端口 \(occupied.joined(separator: "/")) 被占用（九号出行仍在后台），已临时改用随机端口 \(vSock.boundPort)/\(cSock.boundPort)；请上划彻底关闭「九号出行」后再抢回端口或重启投屏"
+            if activeModel == .fourThreeInch {
+                conflictMsg = "检测到端口 \(occupied.joined(separator: "/")) 已被「九号出行」占用，已改用后台共存随机端口 \(vSock.boundPort)/\(cSock.boundPort) 推流（4.3 寸请保持九号出行在后台或切换为简易导航）"
+            } else {
+                conflictMsg = "检测到端口 \(occupied.joined(separator: "/")) 被占用（九号出行仍在后台），已临时改用随机端口 \(vSock.boundPort)/\(cSock.boundPort)；请上划彻底关闭「九号出行」后再抢回端口或重启投屏"
+            }
         }
 
         cSock.startReading(on: queue) { [weak self] packet, receivedAt in
@@ -597,6 +624,7 @@ public final class NinebotStreamer {
             heartbeatPacer.reset()
             lastHeartbeatReply = nil
             lastAcceptedJpegHeartbeatSentAt = -.infinity
+            fourThreeUses20BHeartbeat = false
             smoothedRttMs = 0
             windowPeakRttMs = 0
             lastKeyframeTime = -.infinity
@@ -725,6 +753,7 @@ public final class NinebotStreamer {
         consecutiveNoReplyRecoveries = 0
         lastHeartbeatReply = nil
         lastAcceptedJpegHeartbeatSentAt = -.infinity
+        fourThreeUses20BHeartbeat = false
         heartbeatSentAt.removeAll(keepingCapacity: true)
         heartbeatPacer.reset()
 
@@ -823,9 +852,11 @@ public final class NinebotStreamer {
             if heartbeatPacer.canSendImmediateRecovery(at: now) {
                 heartbeatCounter &+= 1
                 heartbeatSentAt[heartbeatCounter] = now
-                let immediateHB = activeModel.codec == .jpegUDP
-                    ? NinebotJPEGPacketizer.makeHeartbeat(counter: heartbeatCounter)
-                    : NinebotPacketizer.makeHeartbeat(counter: heartbeatCounter)
+                let immediateHB = Self.makeActiveHeartbeatPacket(
+                    model: activeModel,
+                    counter: heartbeatCounter,
+                    fourThreeUses20BHeartbeat: fourThreeUses20BHeartbeat
+                )
                 if (try? opened.cSock.send(immediateHB)) != nil {
                     heartbeatPacer.recordSent(at: now)
                 }
@@ -877,6 +908,7 @@ public final class NinebotStreamer {
         }
         lastHeartbeatReply = nil
         lastAcceptedJpegHeartbeatSentAt = -.infinity
+        fourThreeUses20BHeartbeat = false
         heartbeatSentAt.removeAll(keepingCapacity: true)
         controlSocket?.close()
         videoSocket?.close()
@@ -948,9 +980,11 @@ public final class NinebotStreamer {
                 heartbeatSentAt = heartbeatSentAt.filter { heartbeatCounter &- $0.key <= 16 && $0.key != oldestAllowed }
             }
             do {
-                let hbPacket = activeModel.codec == .jpegUDP
-                    ? NinebotJPEGPacketizer.makeHeartbeat(counter: heartbeatCounter)
-                    : NinebotPacketizer.makeHeartbeat(counter: heartbeatCounter)
+                let hbPacket = Self.makeActiveHeartbeatPacket(
+                    model: activeModel,
+                    counter: heartbeatCounter,
+                    fourThreeUses20BHeartbeat: fourThreeUses20BHeartbeat
+                )
                 try controlSocket.send(hbPacket)
                 heartbeatPacer.recordSent(at: now)
                 consecutiveLinkErrors = 0
@@ -1106,7 +1140,7 @@ public final class NinebotStreamer {
             attemptSocketRecoveryOnQueue(reason: "心跳失联已满 \(Int(now - lastReply))s", at: now)
             return
         }
-        if lastHeartbeatReply == nil, (now - startedAt) >= 8.0, hasConflict {
+        if lastHeartbeatReply == nil, (now - startedAt) >= 8.0, hasConflict, activeModel.codec != .jpegUDP {
             attemptSocketRecoveryOnQueue(reason: "端口冲突且 8s 无回应，重试抢回 5012/5013", at: now)
         }
     }
@@ -1147,28 +1181,40 @@ public final class NinebotStreamer {
         }
         var measuredRttMs: Double?
         var replyDecision: NinebotHeartbeatPacer.ReplyDecision?
+        let delta = heartbeatCounter &- echoed
+        let lagPackets: Int = (echoed == 0 || delta >= 16) ? 0 : Int(delta)
         if let sentAt = matchedSentAt {
             let rttMs = max(0, (now - sentAt) * 1000.0)
             measuredRttMs = rttMs
-            let decision = heartbeatPacer.recordReply(
-                echoed: echoed,
-                currentCounter: heartbeatCounter,
-                rttMs: rttMs,
-                at: now
-            )
-            replyDecision = decision
-            if decision.snapSmoothedRtt {
-                smoothedRttMs = rttMs
-                windowPeakRttMs = rttMs
-                emitLog(String(format: "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", rttMs))
+            if isFourThreeJpeg {
+                // 4.3-inch firmware buffers 1 packet in its 5013 slot (~1000ms lag=1) when idle; never skip
+                // heartbeat ticks (which would starve the 4.0s JPEG window) or count 1-slot lag as RTT congestion.
+                if lagPackets == 0 {
+                    smoothedRttMs = smoothedRttMs == 0 ? rttMs : (smoothedRttMs * 0.65 + rttMs * 0.35)
+                    windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                    lock.withLock { currentStats.currentRttMs = smoothedRttMs }
+                }
             } else {
-                smoothedRttMs = smoothedRttMs == 0 ? rttMs : (smoothedRttMs * 0.65 + rttMs * 0.35)
-                windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                let decision = heartbeatPacer.recordReply(
+                    echoed: echoed,
+                    currentCounter: heartbeatCounter,
+                    rttMs: rttMs,
+                    at: now
+                )
+                replyDecision = decision
+                if decision.snapSmoothedRtt {
+                    smoothedRttMs = rttMs
+                    windowPeakRttMs = rttMs
+                    emitLog(String(format: "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", rttMs))
+                } else {
+                    smoothedRttMs = smoothedRttMs == 0 ? rttMs : (smoothedRttMs * 0.65 + rttMs * 0.35)
+                    windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                }
+                if decision.startedDrainSkipTicks > 0 {
+                    emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 \(decision.lagPackets) 包，RTT \(Int(rttMs))ms），暂停发心跳 \(decision.startedDrainSkipTicks) 秒以排空车机缓冲")
+                }
+                lock.withLock { currentStats.currentRttMs = smoothedRttMs }
             }
-            if decision.startedDrainSkipTicks > 0 {
-                emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 \(decision.lagPackets) 包，RTT \(Int(rttMs))ms），暂停发心跳 \(decision.startedDrainSkipTicks) 秒以排空车机缓冲")
-            }
-            lock.withLock { currentStats.currentRttMs = smoothedRttMs }
         }
         if !wasConnected {
             let rttNote = measuredRttMs.map { String(format: "，RTT %.1fms", $0) } ?? ""
@@ -1181,11 +1227,29 @@ public final class NinebotStreamer {
             }
         }
         if let rttMs = measuredRttMs,
+           (!isFourThreeJpeg || lagPackets == 0),
            replyDecision?.feedCongestionGovernor != false,
            let adjustment = congestionGovernor.recordRtt(rttMs, at: now) {
             applyCongestionAdjustmentOnQueue(adjustment)
         }
         return true
+    }
+
+    private func upgradeFourThreeTo20BHeartbeatOnQueue(at now: Double) {
+        fourThreeUses20BHeartbeat = true
+        guard let controlSocket else { return }
+        heartbeatCounter &+= 1
+        heartbeatSentAt[heartbeatCounter] = now
+        let hbPacket = Self.makeActiveHeartbeatPacket(
+            model: activeModel,
+            counter: heartbeatCounter,
+            fourThreeUses20BHeartbeat: true
+        )
+        if (try? controlSocket.send(hbPacket)) != nil {
+            heartbeatPacer.recordSent(at: now)
+            rescheduleHeartbeatTimerOnQueue(initialDelaySec: 1.0)
+        }
+        emitLog("检测到 4.3 寸仪表返回 20B 协议回应，已切换发送 20B 投屏心跳 (mode=2, counter=\(heartbeatCounter))")
     }
 
     private func reportModelMismatchOnQueue(detected: NinebotDashboardModel, byteCount: Int, at now: Double) {
@@ -1217,7 +1281,14 @@ public final class NinebotStreamer {
                 reportModelMismatchOnQueue(detected: .fiveInch, byteCount: byteCount, at: now)
             } else {
                 // Both 5-inch H.264 and 4.3-inch JPEG (per CarWithin) accept 20-byte RTCP pong
-                acceptHeartbeatReplyOnQueue(echoed: echoed, byteCount: byteCount, at: now)
+                let accepted = acceptHeartbeatReplyOnQueue(echoed: echoed, byteCount: byteCount, at: now)
+                if accepted, Self.shouldUpgradeFourThreeTo20BHeartbeat(
+                    activeModel: activeModel,
+                    replyIs20B: true,
+                    alreadyUpgraded: fourThreeUses20BHeartbeat
+                ) {
+                    upgradeFourThreeTo20BHeartbeatOnQueue(at: now)
+                }
             }
 
         case .sevenInchHeartbeatReply(let echoed, let conversation, let byteCount):
@@ -1368,7 +1439,9 @@ public final class NinebotStreamer {
                 newStatus = unsupportedDashboardMessage ?? "仪表尺寸不匹配"
             } else if connected {
                 if currentStats.portConflictDetected {
-                    newStatus = "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
+                    newStatus = activeModel == .fourThreeInch
+                        ? "4.3 寸已回应 · 后台共存推流中"
+                        : "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
                 } else if activeModel.codec == .h264KCP && !kcpAcknowledged {
                     newStatus = currentStats.framesSent > 0 ? "7 寸已回应 · 正在同步画面…" : "7 寸已回应 · 准备画面…"
                 } else if activeModel.codec == .jpegUDP {
@@ -1377,9 +1450,13 @@ public final class NinebotStreamer {
                     newStatus = currentStats.framesSent > 0 ? "\(activeModel.shortBadge)仪表已回应 · 正在推流" : "\(activeModel.shortBadge)仪表已回应 · 准备画面"
                 }
             } else if now - startedAt > 4.0 {
-                newStatus = currentStats.portConflictDetected
-                    ? "投屏通道被占用 · 请划掉九号出行后点击重连"
-                    : "未收到仪表回应，正在自动重连并检查 Wi-Fi"
+                if currentStats.portConflictDetected {
+                    newStatus = (activeModel == .fourThreeInch && currentStats.framesSent > 0)
+                        ? "4.3 寸后台共存推流中（保持九号出行在后台）"
+                        : "投屏通道被占用 · 请划掉九号出行后点击重连"
+                } else {
+                    newStatus = "未收到仪表回应，正在自动重连并检查 Wi-Fi"
+                }
             } else {
                 newStatus = currentStats.portConflictDetected ? "投屏通道被占用 · 正在等待仪表回应…" : "等待九号仪表回应…"
             }

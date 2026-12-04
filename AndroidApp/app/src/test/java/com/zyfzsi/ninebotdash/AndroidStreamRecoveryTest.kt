@@ -311,6 +311,36 @@ class AndroidStreamRecoveryTest {
         assertFalse(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 14.0, false))
         assertFalse(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 10.5, true))
 
+        // 2b. 2026 4.3-inch 20B reply upgrades outgoing 16B "mpv" heartbeat to 20B mode=2 packet
+        val probe16 = AndroidNinebotStreamer.makeActiveHeartbeatPacket(
+            com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel.FOUR_THREE_INCH,
+            0L,
+            fourThreeUses20BHeartbeat = false
+        )
+        assertEquals(16, probe16.size)
+        assertEquals(0x6D.toByte(), probe16[8])
+        assertTrue(
+            AndroidNinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+                com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel.FOUR_THREE_INCH,
+                replyIs20B = true,
+                alreadyUpgraded = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+                com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel.FOUR_THREE_INCH,
+                replyIs20B = false,
+                alreadyUpgraded = false
+            )
+        )
+        val probe20 = AndroidNinebotStreamer.makeActiveHeartbeatPacket(
+            com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel.FOUR_THREE_INCH,
+            1L,
+            fourThreeUses20BHeartbeat = true
+        )
+        assertEquals(20, probe20.size)
+        assertEquals(0x02.toByte(), probe20[16])
+
         // 3. Conditional 72B BYE: only sent while heartbeat session is live
         assertFalse(AndroidNinebotStreamer.shouldSendFourThreeBye(null, 10.0))
         assertTrue(AndroidNinebotStreamer.shouldSendFourThreeBye(10.0, 12.5))

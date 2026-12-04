@@ -4633,10 +4633,14 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertNil(pollRecv(videoMock.fd, timeoutMs: 200), "Unmatched heartbeat counter must not unlock 4.3-inch JPEG output")
         XCTAssertEqual(streamer.stats.framesSent, 0)
 
-        // 4. Send valid 20-byte pong matching counter=0 -> gate unlocks and JPEG frame arrives cleanly
+        // 4. Send valid 20-byte pong matching counter=0 -> gate unlocks, upgrades to 20B mode=2 heartbeat, and JPEG frame arrives cleanly
         var validPong = [UInt8](NinebotPacketizer.makeHeartbeat(counter: 0))
         validPong[7] = 0x01
         replyTo(controlMock.fd, peer: hbRecv.1, payload: Data(validPong))
+
+        let upgradedHB = try XCTUnwrap(pollRecv(controlMock.fd, timeoutMs: 500), "Expected immediate 20B mode=2 heartbeat after 20B pong")
+        XCTAssertEqual(upgradedHB.0, NinebotPacketizer.makeHeartbeat(counter: 1))
+        XCTAssertEqual(upgradedHB.0[16], 0x02)
 
         let connectDeadline = ProcessInfo.processInfo.systemUptime + 1.5
         while !streamer.stats.isConnected && ProcessInfo.processInfo.systemUptime < connectDeadline {
@@ -6497,6 +6501,50 @@ final class NinebotDashCoreTests: XCTestCase {
         )
         standbyCtrlClient.disconnect()
         standbyCtrlClient.syncBarrier()
+    }
+
+    func testFourThreeInch20BMode2HeartbeatUpgrade() throws {
+        // Initial 4.3-inch probe is 16B "mpv"; upgrades to 20B mode-2 packet once 20B dashboard reply arrives
+        let probe16 = NinebotStreamer.makeActiveHeartbeatPacket(
+            model: .fourThreeInch,
+            counter: 0,
+            fourThreeUses20BHeartbeat: false
+        )
+        XCTAssertEqual(probe16.count, 16)
+        XCTAssertEqual(probe16[8], 0x6D) // 'm'
+
+        XCTAssertTrue(NinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+            activeModel: .fourThreeInch,
+            replyIs20B: true,
+            alreadyUpgraded: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+            activeModel: .fourThreeInch,
+            replyIs20B: false,
+            alreadyUpgraded: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+            activeModel: .fourThreeInch,
+            replyIs20B: true,
+            alreadyUpgraded: true
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldUpgradeFourThreeTo20BHeartbeat(
+            activeModel: .fiveInch,
+            replyIs20B: true,
+            alreadyUpgraded: false
+        ))
+
+        let upgraded20 = NinebotStreamer.makeActiveHeartbeatPacket(
+            model: .fourThreeInch,
+            counter: 1,
+            fourThreeUses20BHeartbeat: true
+        )
+        XCTAssertEqual(upgraded20.count, 20)
+        XCTAssertEqual(upgraded20[0], 0x85)
+        XCTAssertEqual(upgraded20[1], 0xCC)
+        XCTAssertEqual(upgraded20[3], 0x04)
+        XCTAssertEqual(upgraded20[12], 0x01)
+        XCTAssertEqual(upgraded20[16], 0x02, "20B heartbeat must include mode=2 wake field at byte 16")
     }
 }
 #endif

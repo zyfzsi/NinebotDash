@@ -504,6 +504,9 @@ struct ContentView: View {
         if controller.hasValidBLECredentials && !isBLEKeyInvalid {
             return "已配置蓝牙凭证，开始投屏时会自动连接车辆"
         }
+        if controller.dashboardModel == .fourThreeInch {
+            return "先在「九号出行」开启导航（推荐简易导航）并保持后台，再点下方按钮"
+        }
         return "开启仪表投屏后，先上划关闭「九号出行」再点下方按钮"
     }
 
@@ -622,13 +625,16 @@ struct ContentView: View {
         }
         if controller.isStreamingToNinebot && controller.streamStats.portConflictDetected {
             let isZeeho = controller.dashboardModel.brand == .zeeho
+            let isFourThree = controller.dashboardModel == .fourThreeInch
             AlertCard(
                 icon: "exclamationmark.triangle.fill",
                 color: DS.amber,
-                title: isZeeho ? "官方极核 App 仍在占用投屏端口" : "「九号出行」仍在占用投屏通道",
+                title: isZeeho ? "官方极核 App 仍在占用投屏端口" : (isFourThree ? "正与「九号出行」后台共存推流" : "「九号出行」仍在占用投屏通道"),
                 message: isZeeho
                     ? (controller.streamStats.portConflictMessage ?? "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。")
-                    : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
+                    : (isFourThree
+                        ? "4.3 寸仪表需保持「九号出行」留在后台维持会话，请勿上划关闭。\n若画面与官方地图交替闪烁，可在「九号出行」导航设置中切换为「简易导航」，再点下方按钮接管通道。"
+                        : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。"),
                 actionTitle: isZeeho ? "立即重试连接" : "重新接管投屏",
                 actionIcon: "arrow.triangle.2.circlepath",
                 action: { controller.retryExclusivePortRebind() }

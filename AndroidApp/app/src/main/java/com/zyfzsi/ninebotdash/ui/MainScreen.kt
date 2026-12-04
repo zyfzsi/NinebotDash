@@ -768,6 +768,8 @@ private fun streamStatusOf(state: DashboardUiState): StreamStatusUi {
                 isZeeho -> "连上极核仪表 Wi-Fi 并开启仪表投屏后，直接点击下方按钮即可（支持自动查找 IP）"
                 state.hasValidBleCredentials && state.bleState !is NinebotBLEConnectionState.KeyInvalid ->
                     "已配置蓝牙凭证，开始投屏时会自动连接车辆"
+                state.dashboardModel == NinebotDashboardModel.FOUR_THREE_INCH ->
+                    "先在「九号出行」开启导航（推荐简易导航）并保持后台，再点下方按钮"
                 else -> "开启仪表投屏后，先彻底关闭「九号出行」再点下方按钮"
             }
         )
@@ -1037,16 +1039,24 @@ private fun StreamAlerts(
     }
     if (state.streamStats.portConflictDetected) {
         val isZeeho = state.dashboardModel.brand == com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.ZEEHO
+        val isFourThree = state.dashboardModel == NinebotDashboardModel.FOUR_THREE_INCH
         AlertCard(
             icon = Icons.Default.Warning,
             color = DashColors.Amber,
-            title = if (isZeeho) "官方极核 App 仍在占用投屏端口" else "「九号出行」仍在占用投屏通道",
-            message = if (isZeeho) {
-                state.streamStats.portConflictMessage ?: "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。"
-            } else {
-                "仪表可能黑屏、卡顿或断联。\n" +
-                    "推荐：在后台划掉「九号出行」，再点下方按钮重新接管。\n" +
-                    "若划掉后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。"
+            title = when {
+                isZeeho -> "官方极核 App 仍在占用投屏端口"
+                isFourThree -> "正与「九号出行」后台共存推流"
+                else -> "「九号出行」仍在占用投屏通道"
+            },
+            message = when {
+                isZeeho -> state.streamStats.portConflictMessage ?: "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。"
+                isFourThree ->
+                    "4.3 寸仪表需保持「九号出行」留在后台维持会话，请勿上划关闭。\n" +
+                        "若画面与官方地图交替闪烁，可在「九号出行」导航设置中切换为「简易导航」，再点下方按钮接管通道。"
+                else ->
+                    "仪表可能黑屏、卡顿或断联。\n" +
+                        "推荐：在后台划掉「九号出行」，再点下方按钮重新接管。\n" +
+                        "若划掉后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。"
             },
             actionLabel = if (isZeeho) "立即重试连接" else "重新接管投屏",
             actionIcon = Icons.Default.Refresh,

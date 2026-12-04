@@ -138,6 +138,23 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             return (now - lastHeartbeatReply) < JPEG_REPLY_TIMEOUT_SEC
         }
 
+        fun shouldUpgradeFourThreeTo20BHeartbeat(
+            activeModel: NinebotDashboardModel,
+            replyIs20B: Boolean,
+            alreadyUpgraded: Boolean
+        ): Boolean = activeModel == NinebotDashboardModel.FOUR_THREE_INCH && replyIs20B && !alreadyUpgraded
+
+        fun makeActiveHeartbeatPacket(
+            model: NinebotDashboardModel,
+            counter: Long,
+            fourThreeUses20BHeartbeat: Boolean
+        ): ByteArray {
+            if (model.codec == NinebotTransportCodec.JPEG_UDP && !fourThreeUses20BHeartbeat) {
+                return NinebotJPEGPacketizer.makeHeartbeat(counter)
+            }
+            return NinebotPacketizer.makeHeartbeat(counter)
+        }
+
         /** Sends the 72-byte 4.3-inch RTCP SR+BYE teardown packet only when a live heartbeat session is active. */
         fun shouldSendFourThreeBye(
             lastHeartbeatReply: Double?,
@@ -199,6 +216,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private val heartbeatSentAt = LinkedHashMap<Long, Double>()
     private var lastHeartbeatReply: Double? = null
     private var lastAcceptedJpegHeartbeatSentAt: Double = Double.NEGATIVE_INFINITY
+    private var fourThreeUses20BHeartbeat: Boolean = false
     private var smoothedRttMs: Double = 0.0
     private var windowPeakRttMs: Double = 0.0
     private var lastKeyframeTime: Double = Double.NEGATIVE_INFINITY
@@ -698,7 +716,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 if (vSock.fellBackToEphemeralPort) add("$videoPort")
                 if (cSock.fellBackToEphemeralPort) add("$controlPort")
             }
-            "检测到端口 ${occupied.joinToString("/")} 被占用（九号出行仍在后台），已临时改用随机端口 ${vSock.boundPort}/${cSock.boundPort}；请划掉「九号出行」后点「抢回端口」，或按推荐顺序重新投屏"
+            if (activeModel == NinebotDashboardModel.FOUR_THREE_INCH) {
+                "检测到端口 ${occupied.joinToString("/")} 已被「九号出行」占用，已改用后台共存随机端口 ${vSock.boundPort}/${cSock.boundPort} 推流（4.3 寸请保持九号出行在后台或切换为简易导航）"
+            } else {
+                "检测到端口 ${occupied.joinToString("/")} 被占用（九号出行仍在后台），已临时改用随机端口 ${vSock.boundPort}/${cSock.boundPort}；请划掉「九号出行」后点「抢回端口」，或按推荐顺序重新投屏"
+            }
         } else {
             null
         }
@@ -794,6 +816,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             heartbeatPacer.reset()
             lastHeartbeatReply = null
             lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
+            fourThreeUses20BHeartbeat = false
             smoothedRttMs = 0.0
             windowPeakRttMs = 0.0
             lastKeyframeTime = Double.NEGATIVE_INFINITY
@@ -917,6 +940,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         consecutiveLinkErrors = 0
         lastHeartbeatReply = null
         lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
+        fourThreeUses20BHeartbeat = false
         heartbeatSentAt.clear()
         heartbeatPacer.reset()
         kcpTask?.cancel(false)
@@ -1050,11 +1074,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             if (heartbeatPacer.canSendImmediateRecovery(now)) {
                 heartbeatCounter = (heartbeatCounter + 1L) and 0xFFFF_FFFFL
                 heartbeatSentAt[heartbeatCounter] = now
-                val hb = if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) {
-                    NinebotJPEGPacketizer.makeHeartbeat(heartbeatCounter)
-                } else {
-                    NinebotPacketizer.makeHeartbeat(heartbeatCounter)
-                }
+                val hb = makeActiveHeartbeatPacket(activeModel, heartbeatCounter, fourThreeUses20BHeartbeat)
                 if (runCatching { opened.controlSocket.send(hb) }.isSuccess) {
                     heartbeatPacer.recordSent(now)
                 }
@@ -1116,6 +1136,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
         lastHeartbeatReply = null
         lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
+        fourThreeUses20BHeartbeat = false
         heartbeatSentAt.clear()
         controlSocket?.close()
         videoSocket?.close()
@@ -1199,11 +1220,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             }
 
             try {
-                val hbPacket = if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) {
-                    NinebotJPEGPacketizer.makeHeartbeat(heartbeatCounter)
-                } else {
-                    NinebotPacketizer.makeHeartbeat(heartbeatCounter)
-                }
+                val hbPacket = makeActiveHeartbeatPacket(activeModel, heartbeatCounter, fourThreeUses20BHeartbeat)
                 cSock.send(hbPacket)
                 heartbeatPacer.recordSent(now)
                 consecutiveLinkErrors = 0
@@ -1386,7 +1403,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             attemptSocketRecoveryOnWorker(reason = "心跳失联已满 ${(now - lastReply).toInt()}s", now = now)
             return
         }
-        if (lastReply == null && (now - startedAtSec) >= 8.0 && hasConflict) {
+        if (lastReply == null && (now - startedAtSec) >= 8.0 && hasConflict && activeModel.codec != NinebotTransportCodec.JPEG_UDP) {
             attemptSocketRecoveryOnWorker(reason = "端口冲突且 8s 无回应，重试抢回 5012/5013", now = now)
         }
     }
@@ -1425,28 +1442,39 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
         var measuredRttMs: Double? = null
         var replyDecision: NinebotHeartbeatPacer.ReplyDecision? = null
+        val lagPackets = if (echoed == 0L || delta >= 16L) 0 else delta.toInt()
         matchedSentAt?.let { sentAt ->
             val rttMs = max(0.0, (now - sentAt) * 1000.0)
             measuredRttMs = rttMs
-            val decision = heartbeatPacer.recordReply(
-                echoed = echoed,
-                currentCounter = heartbeatCounter,
-                rttMs = rttMs,
-                now = now
-            )
-            replyDecision = decision
-            if (decision.snapSmoothedRtt) {
-                smoothedRttMs = rttMs
-                windowPeakRttMs = rttMs
-                emitLog(String.format(Locale.US, "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", rttMs))
+            if (isFourThreeJpeg) {
+                // 4.3-inch firmware buffers 1 packet in its 5013 slot (~1000ms lag=1) when idle; never skip
+                // heartbeat ticks (which would starve the 4.0s JPEG window) or count 1-slot lag as RTT congestion.
+                if (lagPackets == 0) {
+                    smoothedRttMs = if (smoothedRttMs == 0.0) rttMs else (smoothedRttMs * 0.65 + rttMs * 0.35)
+                    windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                    synchronized(lock) { currentStats = currentStats.copy(currentRttMs = smoothedRttMs) }
+                }
             } else {
-                smoothedRttMs = if (smoothedRttMs == 0.0) rttMs else (smoothedRttMs * 0.65 + rttMs * 0.35)
-                windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                val decision = heartbeatPacer.recordReply(
+                    echoed = echoed,
+                    currentCounter = heartbeatCounter,
+                    rttMs = rttMs,
+                    now = now
+                )
+                replyDecision = decision
+                if (decision.snapSmoothedRtt) {
+                    smoothedRttMs = rttMs
+                    windowPeakRttMs = rttMs
+                    emitLog(String.format(Locale.US, "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", rttMs))
+                } else {
+                    smoothedRttMs = if (smoothedRttMs == 0.0) rttMs else (smoothedRttMs * 0.65 + rttMs * 0.35)
+                    windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                }
+                if (decision.startedDrainSkipTicks > 0) {
+                    emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 ${decision.lagPackets} 包，RTT ${rttMs.toInt()}ms），暂停发心跳 ${decision.startedDrainSkipTicks} 秒以排空车机缓冲")
+                }
+                synchronized(lock) { currentStats = currentStats.copy(currentRttMs = smoothedRttMs) }
             }
-            if (decision.startedDrainSkipTicks > 0) {
-                emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 ${decision.lagPackets} 包，RTT ${rttMs.toInt()}ms），暂停发心跳 ${decision.startedDrainSkipTicks} 秒以排空车机缓冲")
-            }
-            synchronized(lock) { currentStats = currentStats.copy(currentRttMs = smoothedRttMs) }
         }
         if (!wasConnected) {
             val rttNote = measuredRttMs?.let { String.format(Locale.US, "，RTT %.1fms", it) } ?: ""
@@ -1458,12 +1486,25 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 lastKeyframeTime = Double.NEGATIVE_INFINITY
             }
         }
-        if (replyDecision?.feedCongestionGovernor != false) {
+        if ((!isFourThreeJpeg || lagPackets == 0) && replyDecision?.feedCongestionGovernor != false) {
             measuredRttMs?.let { rtt ->
                 congestionGovernor.recordRtt(rtt, now)?.let { applyCongestionAdjustmentOnWorker(it) }
             }
         }
         return true
+    }
+
+    private fun upgradeFourThreeTo20BHeartbeatOnWorker(now: Double) {
+        fourThreeUses20BHeartbeat = true
+        val cSock = controlSocket ?: return
+        heartbeatCounter = (heartbeatCounter + 1L) and 0xFFFF_FFFFL
+        heartbeatSentAt[heartbeatCounter] = now
+        val hbPacket = makeActiveHeartbeatPacket(activeModel, heartbeatCounter, fourThreeUses20BHeartbeat = true)
+        if (runCatching { cSock.send(hbPacket) }.isSuccess) {
+            heartbeatPacer.recordSent(now)
+            rescheduleHeartbeatTaskOnWorker(initialDelayMs = 1000L)
+        }
+        emitLog("检测到 4.3 寸仪表返回 20B 协议回应，已切换发送 20B 投屏心跳 (mode=2, counter=$heartbeatCounter)")
     }
 
     private fun reportModelMismatchOnWorker(detected: NinebotDashboardModel, byteCount: Int, now: Double) {
@@ -1496,7 +1537,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 if (activeModel == NinebotDashboardModel.SEVEN_INCH) {
                     reportModelMismatchOnWorker(NinebotDashboardModel.FIVE_INCH, msg.byteCount, now)
                 } else {
-                    acceptHeartbeatReplyOnWorker(msg.counter, msg.byteCount, now)
+                    val accepted = acceptHeartbeatReplyOnWorker(msg.counter, msg.byteCount, now)
+                    if (accepted && shouldUpgradeFourThreeTo20BHeartbeat(activeModel, replyIs20B = true, alreadyUpgraded = fourThreeUses20BHeartbeat)) {
+                        upgradeFourThreeTo20BHeartbeatOnWorker(now)
+                    }
                 }
             }
 
@@ -1693,14 +1737,20 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 !AndroidNetworkAddress.isSameSubnet24(currentStats.localIP, activeTargetIP)
             val newStatus = when {
                 unsupportedDashboardDetected -> unsupportedDashboardMessage ?: "仪表尺寸不匹配"
-                connected && currentStats.portConflictDetected -> "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
+                connected && currentStats.portConflictDetected ->
+                    if (activeModel == NinebotDashboardModel.FOUR_THREE_INCH) "4.3 寸已回应 · 后台共存推流中"
+                    else "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
                 connected && activeModel.codec == NinebotTransportCodec.H264_KCP && !kcpAcknowledged ->
                     if (currentStats.framesSent > 0) "7 寸已回应 · 正在同步画面…" else "7 寸已回应 · 准备画面…"
                 connected && activeModel.codec == NinebotTransportCodec.JPEG_UDP ->
                     if (currentStats.framesSent > 0) "4.3 寸已回应 · 已发送画面（需仪表在投屏页）" else "4.3 寸已回应 · 准备画面"
                 connected -> if (currentStats.framesSent > 0) "${activeModel.shortBadge}仪表已回应 · 正在推流" else "${activeModel.shortBadge}仪表已回应 · 准备画面"
                 now - startedAtSec > 4.0 -> if (currentStats.portConflictDetected) {
-                    "投屏通道被占用 · 请划掉九号出行后点击重连"
+                    if (activeModel == NinebotDashboardModel.FOUR_THREE_INCH && currentStats.framesSent > 0) {
+                        "4.3 寸后台共存推流中（保持九号出行在后台）"
+                    } else {
+                        "投屏通道被占用 · 请划掉九号出行后点击重连"
+                    }
                 } else if (manualCrossSubnet) {
                     "未连接仪表热点 · 请检查手机 Wi-Fi"
                 } else {
