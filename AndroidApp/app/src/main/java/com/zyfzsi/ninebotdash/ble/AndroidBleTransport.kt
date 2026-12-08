@@ -926,7 +926,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             SystemClock.elapsedRealtime() < standbyReconnectScanUntilMs
         val scanForNinebot = (allowConnectScan || standbyNinebotFallback) && needsScanForNinebotConnect
         val scanForController = allowConnectScan && needsScanForControllerConnect
-        val scanForBms = allowConnectScan && needsScanForBmsConnect
+        // Allow a foreground user-initiated BMS scan to always run: on first use there is no
+        // saved BMS MAC/name yet, so needsScanForBmsConnect is false and would gate the scan off.
+        val scanForBms = bmsUserScanning || (allowConnectScan && needsScanForBmsConnect)
         val wantScan = userScanning || scanForNinebot ||
             controllerUserScanning || scanForController ||
             bmsUserScanning || scanForBms || xiaohaWindowActive

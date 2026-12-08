@@ -720,7 +720,9 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         let allowConnectScan = !appInBackground || allowBackgroundConnectScan
         let scanForNinebot = allowConnectScan && needsScanForNinebotConnect
         let scanForController = allowConnectScan && needsScanForControllerConnect
-        let scanForBMS = allowConnectScan && needsScanForBMSConnect
+        // Allow a foreground user-initiated BMS scan to always run: on first use there is no
+        // saved BMS deviceID/name yet, so needsScanForBMSConnect is false and would gate the scan off.
+        let scanForBMS = bmsUserScanning || (allowConnectScan && needsScanForBMSConnect)
         let wantScan = userScanning || controllerUserScanning || bmsUserScanning
             || scanForNinebot || scanForController || scanForBMS
             || xiaohaWindowActive
