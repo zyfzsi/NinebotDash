@@ -162,7 +162,8 @@ class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment? = null,
         fixUptime: Double? = null,
         simpleMode: Boolean = false,
-        northUp: Boolean = false
+        northUp: Boolean = false,
+        hasValidCourse: Boolean = true
     ): UpdateOutput = synchronized(lock) {
         val dt = if (lastUpdateUptime.isFinite() && uptime > lastUpdateUptime) {
             min(max(uptime - lastUpdateUptime, 0.005), 1.0)
@@ -208,10 +209,10 @@ class CyclingNavigationEngine {
         if (!hasHeadingInit) {
             smoothedHeadingDeg = rawHead
             hasHeadingInit = true
-            if (speedKmh >= 3.0) {
+            if (hasValidCourse && speedKmh >= 3.0) {
                 hasMovingHeading = true
             }
-        } else if (speedKmh >= 3.0) {
+        } else if (hasValidCourse && speedKmh >= 3.0) {
             val delta = GeoCoordMath.shortestAngleDeltaDeg(smoothedHeadingDeg, rawHead)
             val alpha = 1.0 - exp(-dt / 0.18)
             smoothedHeadingDeg = GeoCoordMath.normalizeDegrees(smoothedHeadingDeg + delta * alpha)

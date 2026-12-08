@@ -194,7 +194,8 @@ public final class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment? = nil,
         fixUptime: Double? = nil,
         simpleMode: Bool = false,
-        northUp: Bool = false
+        northUp: Bool = false,
+        hasValidCourse: Bool = true
     ) -> UpdateOutput {
         return lock.withLock {
             let dt = lastUpdateUptime.isFinite && uptime > lastUpdateUptime
@@ -241,10 +242,10 @@ public final class CyclingNavigationEngine {
             if !hasHeadingInit {
                 smoothedHeadingDeg = rawHead
                 hasHeadingInit = true
-                if speedKmh >= 3.0 {
+                if hasValidCourse && speedKmh >= 3.0 {
                     hasMovingHeading = true
                 }
-            } else if speedKmh >= 3.0 {
+            } else if hasValidCourse && speedKmh >= 3.0 {
                 let delta = GeoCoordMath.shortestAngleDeltaDeg(from: smoothedHeadingDeg, to: rawHead)
                 let alpha = 1.0 - exp(-dt / 0.18)
                 smoothedHeadingDeg = GeoCoordMath.normalizeDegrees(smoothedHeadingDeg + delta * alpha)
