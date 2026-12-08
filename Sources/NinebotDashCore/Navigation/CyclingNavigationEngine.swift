@@ -65,11 +65,11 @@ public final class CyclingNavigationEngine {
     private var matchedCumulativeMeters: Double = 0.0
     private var offRouteSinceUptime: Double?
     private var lastRerouteUptime: Double = -.infinity
+    /// North-up camera orientation flag (off = heading-up). Toggled by the dashboard controller.
+    private var northUpEnabled: Bool = false
     private var smoothedHeadingDeg: Double = 0.0
     private var hasHeadingInit: Bool = false
     private var hasMovingHeading: Bool = false
-    private var smoothedSnapWeight: Double = 0.0
-    private var hasSnapInit: Bool = false
     private var smoothedMetersPerPx: Double = 1.60
     private var hasZoomInit: Bool = false
     private var lastUpdateUptime: Double = -.infinity
@@ -98,6 +98,11 @@ public final class CyclingNavigationEngine {
         lock.withLock { travelMode = mode }
     }
 
+    /// Sets north-up camera orientation. Next update() honors it.
+    public func setNorthUp(_ enabled: Bool) {
+        lock.withLock { northUpEnabled = enabled }
+    }
+
     public func markPlanning(destinationName: String, mode: NavigationTravelMode) {
         lock.withLock {
             travelMode = mode
@@ -116,15 +121,11 @@ public final class CyclingNavigationEngine {
             matchedVertexIndex = 0
             matchedCumulativeMeters = 0.0
             offRouteSinceUptime = nil
-            smoothedSnapWeight = 0.0
-            hasSnapInit = false
             clearFullRecoveryCacheLocked()
             if isReroute && uptime > 0 {
                 lastRerouteUptime = uptime
             } else if !isReroute {
                 lastRerouteUptime = -.infinity
-                hasHeadingInit = false
-                hasMovingHeading = false
             }
             rebuildFlattenedRouteLocked(route)
         }
@@ -169,10 +170,6 @@ public final class CyclingNavigationEngine {
         matchedCumulativeMeters = 0.0
         offRouteSinceUptime = nil
         lastRerouteUptime = -.infinity
-        smoothedSnapWeight = 0.0
-        hasSnapInit = false
-        hasHeadingInit = false
-        hasMovingHeading = false
         clearFullRecoveryCacheLocked()
     }
 
@@ -187,9 +184,7 @@ public final class CyclingNavigationEngine {
     }
 
     /// Advances navigation state from a GPS/telemetry sample and builds a render-ready `NavigationHUDState`.
-    /// Pass `fixUptime` from the location provider so stale cached fixes hold the map without triggering false reroutes,
-    /// and pass `hasValidCourse: false` when `headingDegrees` is only a fallback (e.g. standstill compass / default 0°)
-    /// so BLE wheel speed never locks a bogus map orientation before GNSS course converges.
+    /// Pass `fixUptime` from the location provider so stale cached fixes hold the map without triggering false reroutes.
     public func update(
         wgs84Point: NavigationGeoPoint?,
         gpsAccuracyMeters: Double,
@@ -199,7 +194,7 @@ public final class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment? = nil,
         fixUptime: Double? = nil,
         simpleMode: Bool = false,
-        hasValidCourse: Bool = true
+        northUp: Bool = false
     ) -> UpdateOutput {
         return lock.withLock {
             let dt = lastUpdateUptime.isFinite && uptime > lastUpdateUptime
@@ -241,22 +236,19 @@ public final class CyclingNavigationEngine {
             let hasReliableFreshFix = isFreshFix && gpsAccuracyMeters >= 0.0 && gpsAccuracyMeters <= 35.0
             let hasValidCurrentFix = fixAgeValid && wgs84Point != nil && gpsAccuracyMeters >= 0.0 && gpsAccuracyMeters <= 35.0
 
-            // Smooth heading-up camera rotation ONLY while moving (>= 3 km/h) with a genuine GNSS movement course;
-            // freeze at standstill and never latch fallback 0°/magnetometer headings when BLE wheel speed rises early.
+            // Smooth heading-up camera rotation ONLY while moving (>= 3 km/h); freeze at standstill to prevent compass spin.
             let rawHead = GeoCoordMath.normalizeDegrees(headingDegrees.isFinite ? headingDegrees : 0.0)
-            if hasValidCourse && speedKmh >= 3.0 {
-                if !hasMovingHeading {
-                    smoothedHeadingDeg = rawHead
-                    hasHeadingInit = true
-                    hasMovingHeading = true
-                } else {
-                    let delta = GeoCoordMath.shortestAngleDeltaDeg(from: smoothedHeadingDeg, to: rawHead)
-                    let alpha = 1.0 - exp(-dt / 0.18)
-                    smoothedHeadingDeg = GeoCoordMath.normalizeDegrees(smoothedHeadingDeg + delta * alpha)
-                }
-            } else if !hasHeadingInit {
+            if !hasHeadingInit {
                 smoothedHeadingDeg = rawHead
                 hasHeadingInit = true
+                if speedKmh >= 3.0 {
+                    hasMovingHeading = true
+                }
+            } else if speedKmh >= 3.0 {
+                let delta = GeoCoordMath.shortestAngleDeltaDeg(from: smoothedHeadingDeg, to: rawHead)
+                let alpha = 1.0 - exp(-dt / 0.18)
+                smoothedHeadingDeg = GeoCoordMath.normalizeDegrees(smoothedHeadingDeg + delta * alpha)
+                hasMovingHeading = true
             }
 
             // Planning before first route arrives (no fake route!)
@@ -528,48 +520,16 @@ public final class CyclingNavigationEngine {
                 smoothedMetersPerPx += (targetMpp - smoothedMetersPerPx) * zoomAlpha
             }
 
+            let cameraGcj = bestDist <= 22.0 ? bestProj : riderGcj
             let cameraHeading: Double
-            if hasMovingHeading {
+            if northUp || northUpEnabled {
+                // North-up: keep the camera frame unrotated so the raster, route vectors, and north
+                // marker all resolve to true-north orientation (cameraHeading = 0).
+                cameraHeading = 0.0
+            } else if hasMovingHeading {
                 cameraHeading = smoothedHeadingDeg
             } else {
                 cameraHeading = lookaheadRouteBearingLocked(fromIndex: bestSegIdx, fallback: smoothedHeadingDeg)
-            }
-
-            // Lane-faithful soft road snapping:
-            // Only absorb small single-lane GPS jitter (<= 3.5 m full, tapering to 0 at 7.5 m) while moving along
-            // the route with an aligned GNSS course. Never teleport a stationary rider or a rider on the left side
-            // / opposite non-motorized lane across a wide road onto Amap's right-side route centerline.
-            let segBearing = flattened[min(bestSegIdx, flattened.count - 1)].segBearingDeg
-            let targetSnapWeight = computeRouteSnapWeight(
-                crossTrackMeters: bestDist,
-                speedKmh: speedKmh,
-                gpsAccuracyMeters: gpsAccuracyMeters,
-                hasValidCurrentFix: hasValidCurrentFix,
-                hasReliableCourse: hasReliableCourse,
-                headingDegrees: cameraHeading,
-                segmentBearingDegrees: segBearing
-            )
-            if !hasSnapInit {
-                smoothedSnapWeight = targetSnapWeight
-                hasSnapInit = true
-            } else {
-                let snapAlpha = 1.0 - exp(-dt / 0.35)
-                smoothedSnapWeight += (targetSnapWeight - smoothedSnapWeight) * snapAlpha
-            }
-            let snapW = min(1.0, max(0.0, smoothedSnapWeight))
-            let cameraGcj: NavigationGeoPoint
-            if snapW <= 1e-4 {
-                cameraGcj = riderGcj
-            } else if snapW >= 1.0 - 1e-4 {
-                cameraGcj = bestProj
-            } else {
-                var snapLng = riderGcj.longitude + GeoCoordMath.shortestLngDeltaDeg(from: riderGcj.longitude, to: bestProj.longitude) * snapW
-                if snapLng > 180.0 { snapLng -= 360.0 }
-                if snapLng < -180.0 { snapLng += 360.0 }
-                cameraGcj = NavigationGeoPoint(
-                    latitude: riderGcj.latitude + (bestProj.latitude - riderGcj.latitude) * snapW,
-                    longitude: snapLng
-                )
             }
 
             let projZoom = tileAlignment?.zoom ?? 16
@@ -829,39 +789,6 @@ public final class CyclingNavigationEngine {
             return max(0.0, route.totalDurationSeconds * (remainingMeters / totalRouteLen))
         }
         return max(0.0, total)
-    }
-
-    private func computeRouteSnapWeight(
-        crossTrackMeters: Double,
-        speedKmh: Double,
-        gpsAccuracyMeters: Double,
-        hasValidCurrentFix: Bool,
-        hasReliableCourse: Bool,
-        headingDegrees: Double,
-        segmentBearingDegrees: Double
-    ) -> Double {
-        guard hasValidCurrentFix,
-              gpsAccuracyMeters >= 0.0,
-              gpsAccuracyMeters <= 25.0,
-              hasReliableCourse,
-              speedKmh >= 5.0,
-              crossTrackMeters.isFinite,
-              crossTrackMeters < 7.5 else {
-            return 0.0
-        }
-        let ang = abs(GeoCoordMath.shortestAngleDeltaDeg(from: headingDegrees, to: segmentBearingDegrees))
-        guard ang < 40.0 else {
-            return 0.0
-        }
-        let distFactor: Double
-        if crossTrackMeters <= 3.5 {
-            distFactor = 1.0
-        } else {
-            distFactor = (7.5 - crossTrackMeters) / 4.0
-        }
-        let speedFactor = speedKmh >= 8.0 ? 1.0 : (speedKmh - 5.0) / 3.0
-        let angleFactor = ang <= 25.0 ? 1.0 : (40.0 - ang) / 15.0
-        return min(1.0, max(0.0, distFactor * speedFactor * angleFactor))
     }
 
     private func selectHudMetersPerPx(speedKmh: Double, distToTurnMeters: Double) -> Double {

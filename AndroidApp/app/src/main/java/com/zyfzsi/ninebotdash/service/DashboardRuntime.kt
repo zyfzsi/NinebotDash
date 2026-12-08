@@ -223,6 +223,7 @@ data class DashboardUiState(
     val navMotorcycleAvoidHighway: Boolean = true,
     val navDarkMapBackdropEnabled: Boolean = true,
     val navSimpleModeEnabled: Boolean = false,
+    val navNorthUp: Boolean = false,
     val navHudState: NavigationHUDState = NavigationHUDState(),
     val navSearchResults: List<NavigationPOI> = emptyList(),
     val navRecentDestinations: List<NavigationPOI> = emptyList(),
@@ -534,6 +535,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         connectionOpener = { url -> AndroidDarkMapTileManager.openInternetConnection(appContext, url) }
     )
     private val navEngine = CyclingNavigationEngine()
+    /** Turn-by-turn voice guidance (TTS). Ducks other audio while speaking. */
+    private val navigationVoiceCoach = NavigationVoiceCoach(appContext)
     private val weatherExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-Weather").apply { isDaemon = true }
     }
@@ -663,6 +666,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val navMotoAvoidHighway = prefs.getBoolean("nd_nav_moto_avoid_highway", true)
         val navDarkMap = prefs.getBoolean("nd_nav_dark_map", true)
         val navSimpleMode = prefs.getBoolean("nd_nav_simple_mode", false)
+        val navNorthUp = prefs.getBoolean("nd_nav_north_up", false)
         val extCtrlCfg = loadStoredExternalControllerConfig()
         val bmsCfg = loadStoredBmsConfig()
         return DashboardUiState(
@@ -706,6 +710,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             navMotorcycleAvoidHighway = navMotoAvoidHighway,
             navDarkMapBackdropEnabled = navDarkMap,
             navSimpleModeEnabled = navSimpleMode,
+            navNorthUp = navNorthUp,
             showWelcomeNotice = showWelcome,
             showWhatsNew = showWhatsNew,
             hasFineLocationPermission = sensorProvider.hasLocationPermission(),
@@ -3021,7 +3026,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 tileAlignment = tileAlign,
                 fixUptime = liveCoord?.fixUptimeSec,
                 simpleMode = effectiveSimpleNav,
-                hasValidCourse = liveCoord?.bearingDegrees != null
+                northUp = _uiState.value.navNorthUp
+            )
+            // Feed live HUD state to the voice coach (ducks other audio while speaking).
+            navigationVoiceCoach.onNavigationUpdate(
+                status = navOut.hudState.status.name,
+                maneuver = navOut.hudState.maneuver.name,
+                instruction = navOut.hudState.instructionText,
+                nextTurnDistanceMeters = navOut.hudState.nextTurnDistanceMeters,
+                destinationName = navOut.hudState.destinationName,
+                nowMs = System.currentTimeMillis()
             )
             if (navOut.hudState.status == NavigationStatus.ARRIVED) {
                 val arrivedDestination = navOut.hudState.destinationName
@@ -3039,8 +3053,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     uptime = now,
                     tileAlignment = if (fullScreenMap) tileAlign else null,
                     fixUptime = liveCoord?.fixUptimeSec,
-                    simpleMode = effectiveSimpleNav,
-                    hasValidCourse = liveCoord?.bearingDegrees != null
+                    simpleMode = effectiveSimpleNav
                 ).hudState
                 snap = snap.copy(navigation = if (fullScreenMap) idleHud else NavigationHUDState(travelMode = travelMode))
                 lastReportedNavStatus = NavigationStatus.IDLE
@@ -4560,6 +4573,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    fun setNavNorthUpEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_nav_north_up", enabled).apply()
+        _uiState.update { it.copy(navNorthUp = enabled) }
+    }
+
     fun clearNavigationMessages() {
         _uiState.update { it.copy(navErrorMessage = null, navInfoMessage = null) }
     }
@@ -4858,6 +4876,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         isReroutingInFlight = false
 
         navEngine.startRoute(route, uptimeSec(), isReroute = false)
+        navigationVoiceCoach.start()
         recordRecentDestination(poi)
         clearNavigationCandidates()
 
@@ -4958,6 +4977,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     return@submit
                 }
                 navEngine.startRoute(route, uptimeSec(), isReroute = false)
+                navigationVoiceCoach.start()
                 recordRecentDestination(poi)
                 val readyMsg = if (route.usedLongDistanceFallback) {
                     "路线已就绪：${poi.name}（超出${mode.shortLabel}单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
@@ -5015,6 +5035,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         activeRouteFuture?.cancel(true)
         activeRouteFuture = null
         activeDestinationPoi = null
+        navigationVoiceCoach.stop()
         navEngine.stopNavigation()
         darkMapTiles.clearCache()
         renderer.setDynamicMapBackdrop(null)
@@ -5044,6 +5065,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         activeRouteFuture?.cancel(true)
         activeRouteFuture = null
         activeDestinationPoi = null
+        navigationVoiceCoach.stop()
         navEngine.stopNavigation()
         if (!keepMapBackdrop) {
             darkMapTiles.clearCache()
@@ -5095,6 +5117,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     return@submit
                 }
                 navEngine.startRoute(route, uptimeSec(), isReroute = true)
+                navigationVoiceCoach.start()
                 appendLog(String.format(Locale.US, "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), "NAV")
             } catch (t: Throwable) {
                 if (t is InterruptedException || Thread.currentThread().isInterrupted) return@submit

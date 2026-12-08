@@ -10,6 +10,7 @@ import Foundation
 import Network
 import SwiftUI
 import UIKit
+import AVFoundation
 
 #if canImport(NinebotDashCore)
 import NinebotDashCore
@@ -24,6 +25,584 @@ final class DashboardPreviewStore: ObservableObject {
 
 /// Dedicated non-MainActor offscreen rendering & streaming loop so lock-screen/background
 /// frames keep running smoothly with clean actor isolation.
+// MARK: - Voice Guidance (ported from Mostiiima/NinebotDash-VoiceiOS)
+
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Voice architecture ported from Mostiiima/NinebotDash-VoiceiOS (GPL-3.0).
+
+import Foundation
+
+/// Delivery urgency for a single announcement.
+enum VoiceAnnouncePriority: Int, Sendable, Comparable {
+    case normal = 1
+    case high = 2
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// Distance bands at which a turn is announced. Mutually exclusive ranges, not thresholds.
+/// A step is announced at most three times: 500 m, 200 m, 50 m.
+enum VoiceAnnounceTier: Int, CaseIterable, Sendable, Comparable {
+    case fiveHundred = 0
+    case twoHundred = 1
+    case fifty = 2
+
+    var thresholdMeters: Double {
+        switch self {
+        case .fiveHundred: return 500
+        case .twoHundred: return 200
+        case .fifty: return 50
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    /// The single band covering `meters`, or `nil` when the turn is farther than 500 m / unusable.
+    static func tier(forMeters meters: Double) -> VoiceAnnounceTier? {
+        guard meters.isFinite, meters >= 0, meters <= 500 else { return nil }
+        return allCases.reversed().first { meters <= $0.thresholdMeters }
+    }
+}
+
+/// How chatty guidance should be.
+enum VoiceAnnounceDensity: String, CaseIterable, Hashable, Sendable, Identifiable {
+    case quiet
+    case standard
+    case detailed
+
+    var id: String { rawValue }
+
+    /// Minimum gap between two ordinary turn cues.
+    var minGapSeconds: TimeInterval {
+        switch self {
+        case .quiet: return 20
+        case .standard: return 10
+        case .detailed: return 5
+        }
+    }
+
+    var includesFiveHundredCue: Bool { self != .quiet }
+
+    var displayName: String {
+        switch self {
+        case .quiet: return "简洁"
+        case .standard: return "标准"
+        case .detailed: return "详细"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .quiet: return "间隔 20 秒，不播 500 米提前提示"
+        case .standard: return "间隔 10 秒，三个档位齐全"
+        case .detailed: return "间隔 5 秒，陌生路段提前准备"
+        }
+    }
+}
+
+/// De-duplication key: one announcement per (route generation, road, band).
+struct VoiceAnnounceKey: Hashable, Sendable {
+    let epoch: UInt64
+    let road: String
+    let tier: Int
+}
+
+/// One ready-to-speak line.
+struct VoiceAnnouncement: Equatable, Sendable {
+    let text: String
+    let tier: VoiceAnnounceTier?
+    let priority: VoiceAnnouncePriority
+}
+
+/// Pure decision layer: decides *what* to announce and *when*, never how to speak it.
+struct VoiceAnnouncementPlanner: Sendable {
+    private(set) var epoch: UInt64 = 0
+    var density: VoiceAnnounceDensity
+
+    private var spoken: Set<VoiceAnnounceKey> = []
+    private var arrivalAnnounced = false
+    private var lastNormalCueAt: TimeInterval = -.infinity
+
+    init(density: VoiceAnnounceDensity = .standard) {
+        self.density = density
+    }
+
+    /// Starts a new route generation (first plan or a successful reroute).
+    mutating func beginRoute() {
+        epoch &+= 1
+        spoken.removeAll(keepingCapacity: true)
+        arrivalAnnounced = false
+        lastNormalCueAt = -.infinity
+    }
+
+    mutating func endRoute() { beginRoute() }
+
+    /// Feeds one HUD sample; returns the line to speak, or `nil` when nothing is due.
+    mutating func plan(hud: NavigationHUDState, now: TimeInterval) -> VoiceAnnouncement? {
+        guard hud.status == .navigating || hud.status == .rerouting else { return nil }
+        guard !hud.isDemoRoute else { return nil }
+
+        // Off-route: let the manager announce rerouting via a dedicated event; not a band cue.
+        if hud.status == .rerouting { return nil }
+
+        let meters = hud.nextTurnDistanceMeters
+        guard meters.isFinite, meters >= 0 else { return nil }
+
+        if hud.maneuver == .arrive {
+            guard !arrivalAnnounced else { return nil }
+            arrivalAnnounced = true
+            return VoiceAnnouncement(text: Self.arrivingText(), tier: nil, priority: .normal)
+        }
+
+        guard let tier = VoiceAnnounceTier.tier(forMeters: meters) else { return nil }
+        if tier == .fiveHundred, !density.includesFiveHundredCue { return nil }
+
+        // Consume every farther band so unlocking after a gap can't replay a stale line.
+        for farther in VoiceAnnounceTier.allCases where farther < tier {
+            spoken.insert(VoiceAnnounceKey(epoch: epoch, road: hud.nextRoadName, tier: farther.rawValue))
+        }
+
+        let key = VoiceAnnounceKey(epoch: epoch, road: hud.nextRoadName, tier: tier.rawValue)
+        guard !spoken.contains(key) else { return nil }
+        spoken.insert(key)
+
+        if now - lastNormalCueAt < density.minGapSeconds { return nil }
+        lastNormalCueAt = now
+
+        return VoiceAnnouncement(
+            text: Self.turnText(for: tier, meters: meters, hud: hud),
+            tier: tier,
+            priority: .normal
+        )
+    }
+
+    // MARK: - Text generation
+
+    static func turnText(for tier: VoiceAnnounceTier, meters: Double, hud: NavigationHUDState) -> String {
+        let action = hud.maneuver.shortChineseAction
+        if tier == .fiveHundred { return "前方 " + distanceText(meters) + action }
+        return "前方 " + distanceText(meters) + action + roadTail(hud)
+    }
+
+    static func roadTail(_ hud: NavigationHUDState) -> String {
+        let road = hud.nextRoadName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hud.maneuver != .straight, !road.isEmpty, road.count <= 12 else { return "" }
+        return "，进入" + road
+    }
+
+    static func distanceText(_ meters: Double) -> String {
+        guard meters.isFinite, meters >= 0 else { return "" }
+        if meters >= 1000 { return String(format: "%.1f 公里", (meters / 100.0).rounded() / 10.0) }
+        if meters >= 500 { return "\(Int((meters / 50.0).rounded()) * 50) 米" }
+        if meters >= 100 { return "\(Int((meters / 10.0).rounded()) * 10) 米" }
+        return "\(max(10, Int((meters / 10.0).rounded()) * 10)) 米"
+    }
+
+    static func arrivingText() -> String { "即将到达目的地" }
+
+    // MARK: - Event wording
+
+    static func planningSucceeded(destination: String, totalMeters: Double) -> VoiceAnnouncement {
+        VoiceAnnouncement(
+            text: "已为您规划到\(destination)的路线，全程\(routeDistanceText(totalMeters))",
+            tier: nil,
+            priority: .high
+        )
+    }
+
+    static func rerouting() -> VoiceAnnouncement {
+        VoiceAnnouncement(text: "已偏航，正在重新规划路线", tier: nil, priority: .high)
+    }
+
+    static func rerouteSucceeded(destination: String) -> VoiceAnnouncement {
+        VoiceAnnouncement(text: "已重新规划路线，继续前往\(destination)", tier: nil, priority: .high)
+    }
+
+    static func arrived() -> VoiceAnnouncement {
+        VoiceAnnouncement(text: "已到达目的地，导航结束", tier: nil, priority: .high)
+    }
+
+    static func sample() -> VoiceAnnouncement {
+        VoiceAnnouncement(text: "前方 200 米左转，进入望京街", tier: .twoHundred, priority: .high)
+    }
+
+    static func routeDistanceText(_ meters: Double) -> String {
+        guard meters.isFinite, meters > 0 else { return "未知距离" }
+        return String(format: "%.1f 公里", (meters / 100.0).rounded() / 10.0)
+    }
+}
+
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Voice architecture ported from Mostiiima/NinebotDash-VoiceiOS (GPL-3.0).
+
+import AVFoundation
+import Foundation
+
+/// The single entry point for every `AVAudioSession` mutation triggered by voice guidance.
+///
+/// Key iOS gotcha: `.duckOthers` is only reliably released by RE-ISSUING `setCategory` WITHOUT
+/// the `.duckOthers` option. Calling `setActive(false)` alone frequently leaves the rider's music
+/// ducked. This coordinator applies that pattern on every speech start/stop.
+final class AudioSessionCoordinator {
+    static let shared = AudioSessionCoordinator()
+
+    /// Diagnostic sink; never carries audio content.
+    var onLog: ((String) -> Void)?
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "NinebotDash.audio.session", qos: .userInitiated)
+    private var speechWanted = false
+    private var speechRestoreWork: DispatchWorkItem?
+    /// Last successfully applied `speechWanted`, used to suppress redundant syscalls.
+    private var appliedSpeech: Bool?
+
+    private init() {}
+
+    /// Called immediately before and after speaking.
+    ///
+    /// Deactivation is delayed (300 ms) so back-to-back announcements do not toggle the category
+    /// repeatedly — each toggle fires a route-change notification and can wedge the restore.
+    func setSpeechActive(_ active: Bool) {
+        if active {
+            lock.lock()
+            speechRestoreWork?.cancel()
+            speechRestoreWork = nil
+            let changed = !speechWanted
+            speechWanted = true
+            lock.unlock()
+            guard changed else { return }
+            apply(reason: "语音播报开始")
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.speechRestoreWork = nil
+                let changed = self.speechWanted
+                self.speechWanted = false
+                self.lock.unlock()
+                guard changed else { return }
+                self.apply(reason: "语音播报结束")
+            }
+            lock.lock()
+            speechRestoreWork?.cancel()
+            speechRestoreWork = work
+            lock.unlock()
+            queue.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+    }
+
+    /// Forces release (interruption .began / teardown) — no debounce.
+    func forceRelease() {
+        lock.lock()
+        speechRestoreWork?.cancel()
+        speechRestoreWork = nil
+        let changed = speechWanted
+        speechWanted = false
+        lock.unlock()
+        guard changed else { return }
+        apply(reason: "语音会话强制释放")
+    }
+
+    private func apply(reason: String) {
+        queue.async { [weak self] in
+            self?.applyNow(reason: reason)
+        }
+    }
+
+    private func applyNow(reason: String) {
+        lock.lock()
+        let speech = speechWanted
+        let previous = appliedSpeech
+        lock.unlock()
+
+        if let previous, previous == speech { return }
+
+        let session = AVAudioSession.sharedInstance()
+        let options: AVAudioSession.CategoryOptions = speech
+            ? [.mixWithOthers, .duckOthers]
+            : [.mixWithOthers]
+
+        do {
+            if speech {
+                try session.setCategory(.playback, mode: .default, options: options)
+                try session.setActive(true)
+            } else {
+                // Clearing `.duckOthers` via a fresh setCategory is what restores the music.
+                try session.setCategory(.playback, mode: .default, options: options)
+                try session.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+            lock.lock()
+            appliedSpeech = speech
+            lock.unlock()
+        } catch {
+            // Never leave a stale cache behind on failure: the next request must retry.
+            lock.lock()
+            appliedSpeech = nil
+            lock.unlock()
+            onLog?("音频会话配置失败（\(reason)）：\(error.localizedDescription)")
+        }
+    }
+}
+
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Voice architecture ported from Mostiiima/NinebotDash-VoiceiOS (GPL-3.0).
+
+import AVFoundation
+import Foundation
+
+/// Speaks the turn-by-turn lines produced by `VoiceAnnouncementPlanner`.
+///
+/// - `VoiceAnnouncementPlanner` decides *what* to say and *when*;
+/// - this class owns the synthesizer, the bounded priority queue and the audio-session hand-off.
+///
+/// `didFinish`/`didCancel` arrive asynchronously and out of order, so queue ownership is decided by
+/// utterance **object identity**, never by a bare `isSpeaking` flag.
+@MainActor
+final class VoiceNavigationManager: NSObject {
+    var isEnabled: Bool = false {
+        didSet { if !isEnabled { stopAndClear() } }
+    }
+
+    /// 0…1, relative to the system volume.
+    var volume: Float = 0.8
+    /// `AVSpeechUtterance` rate; ~0.51 reads naturally at riding speed.
+    var rate: Float = 0.51
+
+    var density: VoiceAnnounceDensity = .standard {
+        didSet { planner.density = density }
+    }
+
+    var onLog: ((String) -> Void)?
+
+    private let synthesizer = AVSpeechSynthesizer()
+    private var voice: AVSpeechSynthesisVoice?
+    private var planner = VoiceAnnouncementPlanner()
+
+    private struct PendingSpeech {
+        let utterance: AVSpeechUtterance
+        let priority: VoiceAnnouncePriority
+    }
+
+    private static let maxQueueDepth = 3
+
+    private var current: PendingSpeech?
+    private var queue: [PendingSpeech] = []
+    private var sessionActive = false
+    private var lastArrivalKey: String?
+    private var observers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+        voice = Self.resolveVoice()
+        registerAudioObservers()
+    }
+
+    deinit {
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    // MARK: - Session lifecycle
+
+    func setSessionActive(_ active: Bool) {
+        guard sessionActive != active else { return }
+        sessionActive = active
+        if !active { stopAndClear() }
+    }
+
+    func beginSession(destination: String, totalMeters: Double, isReroute: Bool) {
+        sessionActive = true
+        lastArrivalKey = nil
+        planner.beginRoute()
+        if isReroute {
+            announce(VoiceAnnouncementPlanner.rerouteSucceeded(destination: destination))
+        } else {
+            announce(VoiceAnnouncementPlanner.planningSucceeded(destination: destination, totalMeters: totalMeters))
+        }
+    }
+
+    func endSession(keepSpeaking: Bool = false) {
+        sessionActive = false
+        planner.endRoute()
+        lastArrivalKey = nil
+        if keepSpeaking {
+            queue.removeAll()
+            if current == nil && !synthesizer.isSpeaking {
+                AudioSessionCoordinator.shared.setSpeechActive(false)
+            }
+        } else {
+            stopAndClear()
+        }
+    }
+
+    // MARK: - Inputs
+
+    func consumeHUD(_ hud: NavigationHUDState) {
+        guard isEnabled, sessionActive, !hud.isDemoRoute else { return }
+        guard let line = planner.plan(hud: hud, now: ProcessInfo.processInfo.systemUptime) else { return }
+        speak(line.text, priority: line.priority)
+    }
+
+    func announceArrival(destination: String) {
+        guard isEnabled, sessionActive else { return }
+        let key = "\(planner.epoch)|\(destination)"
+        guard lastArrivalKey != key else { return }
+        lastArrivalKey = key
+        speak(VoiceAnnouncementPlanner.arrived().text, priority: .high)
+    }
+
+    func announce(_ announcement: VoiceAnnouncement) {
+        guard isEnabled, sessionActive else { return }
+        speak(announcement.text, priority: announcement.priority)
+    }
+
+    func playSample() {
+        speak(VoiceAnnouncementPlanner.sample().text, priority: .high)
+    }
+
+    func stopAndClear() {
+        queue.removeAll()
+        current = nil
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        AudioSessionCoordinator.shared.setSpeechActive(false)
+    }
+
+    // MARK: - Queue
+
+    private func speak(_ text: String, priority: VoiceAnnouncePriority) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let utterance = makeUtterance(trimmed)
+        let pending = PendingSpeech(utterance: utterance, priority: priority)
+
+        if let current, priority > current.priority {
+            queue.removeAll { $0.priority < priority }
+            synthesizer.stopSpeaking(at: .immediate)
+            self.current = pending
+            startSpeech(pending)
+            return
+        }
+        if current == nil && !synthesizer.isSpeaking {
+            current = pending
+            startSpeech(pending)
+            return
+        }
+        if queue.count >= Self.maxQueueDepth {
+            queue.removeAll { $0.priority < priority }
+            while queue.count >= Self.maxQueueDepth {
+                queue.removeFirst()
+            }
+        }
+        queue.append(pending)
+    }
+
+    private func startSpeech(_ pending: PendingSpeech) {
+        AudioSessionCoordinator.shared.setSpeechActive(true)
+        synthesizer.speak(pending.utterance)
+    }
+
+    private func advance(from utterance: AVSpeechUtterance) {
+        guard let current, current.utterance === utterance else { return }
+        self.current = nil
+
+        if !queue.isEmpty {
+            let next = queue.removeFirst()
+            self.current = next
+            startSpeech(next)
+            return
+        }
+        AudioSessionCoordinator.shared.setSpeechActive(false)
+    }
+
+    // MARK: - Utterance construction
+
+    private func makeUtterance(_ text: String) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
+        utterance.rate = rate
+        utterance.volume = max(0.0, min(1.0, volume))
+        utterance.pitchMultiplier = 1.0
+        utterance.preUtteranceDelay = 0
+        utterance.postUtteranceDelay = 0.05
+        return utterance
+    }
+
+    private static func resolveVoice() -> AVSpeechSynthesisVoice? {
+        // Keep the original system Mandarin voice used by the earlier implementation.
+        // Do not rank installed enhanced voices: that changes the rider's familiar voice.
+        return AVSpeechSynthesisVoice(language: "zh-CN")
+    }
+
+    // MARK: - Audio session notifications
+
+    private func registerAudioObservers() {
+        let center = NotificationCenter.default
+        let interruption = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleInterruption(note) }
+        }
+        let routeChange = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleRouteChange(note) }
+        }
+        observers = [interruption, routeChange]
+    }
+
+    private func handleInterruption(_ notification: Notification) {
+        guard let info = notification.userInfo,
+               let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            // Stopping explicitly (not just clearing `current`) matters: otherwise the interrupted
+            // utterance is cancelled while current==nil, advance() returns early, and the ducked
+            // session is NEVER released.
+            stopAndClear()
+            onLog?("来电打断，已暂停语音导航播报")
+        case .ended:
+            AudioSessionCoordinator.shared.setSpeechActive(false)
+            onLog?("通话结束，语音导航恢复")
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(_ notification: Notification) {
+        guard let info = notification.userInfo,
+               let raw = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        guard reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+        onLog?("音频输出设备已切换，语音将通过当前设备播放")
+    }
+}
+
+extension VoiceNavigationManager: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.advance(from: utterance) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in self?.advance(from: utterance) }
+    }
+}
+
 private final class RenderPipeline {
     private let queue = DispatchQueue(label: "NinebotDash.render", qos: .userInitiated)
     private let lock = NSLock()
@@ -545,8 +1124,7 @@ private final class RenderPipeline {
                 uptime: now,
                 tileAlignment: tileAlign,
                 fixUptime: liveCoord?.fixUptime,
-                simpleMode: effectiveSimpleNav,
-                hasValidCourse: liveCoord?.courseDegrees != nil
+                simpleMode: effectiveSimpleNav
             )
             if navOut.hudState.status == .arrived {
                 let arrivedDestination = navOut.hudState.destinationName
@@ -564,8 +1142,7 @@ private final class RenderPipeline {
                     uptime: now,
                     tileAlignment: fullScreenMap ? tileAlign : nil,
                     fixUptime: liveCoord?.fixUptime,
-                    simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil
+                    simpleMode: effectiveSimpleNav
                 ).hudState
                 snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                 lastReportedNavStatus = .idle
@@ -768,12 +1345,8 @@ private final class RenderPipeline {
         now: Double,
         stats: NinebotStreamStats
     ) -> TelemetrySnapshot {
-        var curTheme: DashboardTheme = .motoSport
-        var curDarkMap = true
         let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
-            curTheme = theme
-            curDarkMap = darkMapBackdropEnabled
-            return (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
+            (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
         var snap: TelemetrySnapshot
         let resolvedBat: ResolvedBatteryState
@@ -869,74 +1442,26 @@ private final class RenderPipeline {
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
         if !curDemo {
-            let navStatusNow = navEngine.currentStatus
-            let navSessionActive = navStatusNow == .planning
-                || navStatusNow == .navigating
-                || navStatusNow == .rerouting
-            let fullScreenMap = curTheme.capabilities.usesFullScreenMap
-            if navStatusNow != .idle || fullScreenMap {
+            if navEngine.currentStatus != .idle {
                 let liveCoord = sensorProvider.latestCoordinate
                 let wgsPt = liveCoord.map { NavigationGeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
-                let tileQueryGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) } ?? navEngine.currentRoute?.origin
-                let effectiveSimpleNav = curSimpleNav && !fullScreenMap
-                let wantsMapTiles = curTheme.capabilities.usesMapBackdrop
-                    && (fullScreenMap || (navSessionActive && !effectiveSimpleNav && curDarkMap))
-                var tileAlign: NavigationTileAlignment?
-                if wantsMapTiles, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
-                    let tileStyle: MapTileStyleMode = (fullScreenMap && curTheme.isLightAppearance)
-                        ? .originalDaylight
-                        : .darkCockpit
-                    let tile = tileProcessor.resolveTile(
-                        for: tileGcj,
-                        apiKey: curAmapKey,
-                        enabled: true,
-                        uptime: now,
-                        styleMode: tileStyle,
-                        fullScreenCoverage: fullScreenMap
-                    )
-                    renderer.setDynamicMapBackdrop(tile?.image)
-                    if let tile {
-                        tileAlign = NavigationTileAlignment(
-                            zoom: tile.cell.zoom,
-                            centerWorldPx: tile.cell.centerWorldPx,
-                            token: tile.token,
-                            tileSizePx: tile.tileSizePx
-                        )
-                    }
-                } else {
-                    renderer.setDynamicMapBackdrop(nil)
-                }
                 let navOut = navEngine.update(
                     wgs84Point: wgsPt,
                     gpsAccuracyMeters: liveCoord?.accuracyMeters ?? snap.gpsAccuracyMeters,
                     headingDegrees: liveCoord?.courseDegrees ?? snap.headingDegrees,
                     speedKmh: snap.speedKmh,
                     uptime: now,
-                    tileAlignment: tileAlign,
+                    tileAlignment: nil,
                     fixUptime: liveCoord?.fixUptime,
-                    simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil
+                    simpleMode: curSimpleNav
                 )
                 if navOut.hudState.status == .arrived {
                     let arrivedDestination = navOut.hudState.destinationName
                     let travelMode = navOut.hudState.travelMode
                     navEngine.stopNavigation()
-                    if !fullScreenMap {
-                        tileProcessor.clearCache()
-                        renderer.setDynamicMapBackdrop(nil)
-                    }
-                    let idleHud = navEngine.update(
-                        wgs84Point: wgsPt,
-                        gpsAccuracyMeters: liveCoord?.accuracyMeters ?? snap.gpsAccuracyMeters,
-                        headingDegrees: liveCoord?.courseDegrees ?? snap.headingDegrees,
-                        speedKmh: snap.speedKmh,
-                        uptime: now,
-                        tileAlignment: fullScreenMap ? tileAlign : nil,
-                        fixUptime: liveCoord?.fixUptime,
-                        simpleMode: effectiveSimpleNav,
-                        hasValidCourse: liveCoord?.courseDegrees != nil
-                    ).hudState
-                    snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
+                    tileProcessor.clearCache()
+                    renderer.setDynamicMapBackdrop(nil)
+                    snap.navigation = NavigationHUDState(travelMode: travelMode)
                     lastReportedNavStatus = .idle
                     lastReportedNavUptime = now
                     frameGate.reset()
@@ -1518,6 +2043,9 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    /// Voice guidance manager (ported architecture). Owns TTS + bounded priority queue + audio session.
+    private let voiceNav = VoiceNavigationManager()
+
     @Published var navDarkMapBackdropEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(navDarkMapBackdropEnabled, forKey: "nd_nav_dark_map")
@@ -1536,6 +2064,50 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    // MARK: - Voice Guidance Settings (ported from Mostiiima/NinebotDash-VoiceiOS)
+
+    @Published var voiceNavEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(voiceNavEnabled, forKey: "nd_voice_nav")
+            voiceNav.isEnabled = voiceNavEnabled
+        }
+    }
+
+    @Published var voiceVolume: Double = 0.8 {
+        didSet {
+            let clamped = max(0.3, min(1.0, voiceVolume))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_volume")
+            voiceNav.volume = Float(clamped)
+        }
+    }
+
+    @Published var voiceSpeechRate: Double = 0.51 {
+        didSet {
+            let clamped = max(0.42, min(0.60, voiceSpeechRate))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_rate")
+            voiceNav.rate = Float(clamped)
+        }
+    }
+
+    @Published var voiceDensity: VoiceAnnounceDensity = .standard {
+        didSet {
+            UserDefaults.standard.set(voiceDensity.rawValue, forKey: "nd_voice_density")
+            voiceNav.density = voiceDensity
+        }
+    }
+
+    /// North-up map orientation (off = heading-up, follows riding direction).
+    @Published var navNorthUpEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(navNorthUpEnabled, forKey: "nd_nav_north_up")
+            navEngine.setNorthUp(navNorthUpEnabled)
+        }
+    }
+
+    func playVoiceSample() {
+        voiceNav.playSample()
+    }
+
     @Published var navHUDState: NavigationHUDState = NavigationHUDState()
     @Published var navSearchResults: [NavigationPOI] = []
     @Published var navRecentDestinations: [NavigationPOI] = []
@@ -3548,6 +4120,7 @@ final class DashboardController: ObservableObject {
         pipeline.onNavigationHUDChanged = { [weak self] hud in
             Task { @MainActor in
                 self?.navHUDState = hud
+                self?.voiceNav.consumeHUD(hud)
             }
         }
         pipeline.onNavigationArrived = { [weak self] destinationName in
@@ -3711,6 +4284,16 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_nav_simple_mode") != nil {
             navSimpleModeEnabled = d.bool(forKey: "nd_nav_simple_mode")
         }
+        if d.object(forKey: "nd_nav_north_up") != nil {
+            navNorthUpEnabled = d.bool(forKey: "nd_nav_north_up")
+        }
+        voiceNav.isEnabled = voiceNavEnabled
+        voiceNav.volume = Float(max(0.3, min(1.0, d.double(forKey: "nd_voice_volume") == 0 ? 0.8 : d.double(forKey: "nd_voice_volume"))))
+        voiceNav.rate = Float(max(0.42, min(0.60, d.double(forKey: "nd_voice_rate") == 0 ? 0.51 : d.double(forKey: "nd_voice_rate"))))
+        if let savedDensity = d.string(forKey: "nd_voice_density") {
+            voiceDensity = VoiceAnnounceDensity(rawValue: savedDensity) ?? voiceDensity
+        }
+        voiceNav.density = voiceDensity
         if let data = d.data(forKey: "nd_nav_recent_pois"),
            let decoded = try? JSONDecoder().decode([NavigationPOI].self, from: data) {
             // Strip any legacy search-time straight-line distance from recent entries
@@ -3995,6 +4578,8 @@ final class DashboardController: ObservableObject {
         navErrorMessage = nil
 
         navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+        voiceNav.setSessionActive(true)
+        voiceNav.beginSession(destination: poi.name, totalMeters: route.totalDistanceMeters, isReroute: false)
         recordRecentDestination(poi)
         clearNavigationCandidates()
 
@@ -4082,6 +4667,8 @@ final class DashboardController: ObservableObject {
                       !self.storedAmapKey.isEmpty,
                       !self.isDemoMode else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(destination: poi.name, totalMeters: route.totalDistanceMeters, isReroute: false)
                 recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
@@ -4125,6 +4712,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask?.cancel()
         activeRouteTask = nil
         activeDestinationPOI = nil
+        voiceNav.endSession()
+        voiceNav.setSessionActive(false)
         navEngine.stopNavigation()
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
@@ -4147,6 +4736,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask?.cancel()
         activeRouteTask = nil
         activeDestinationPOI = nil
+        voiceNav.announceArrival(destination: destinationName)
+        voiceNav.endSession(keepSpeaking: true)
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
@@ -4194,6 +4785,8 @@ final class DashboardController: ObservableObject {
                       !self.isDemoMode,
                       self.navEngine.currentRoute != nil else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: true)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(destination: route.destinationName, totalMeters: route.totalDistanceMeters, isReroute: true)
                 isReroutingInFlight = false
                 appendLog(String(format: "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), category: "NAV")
             } catch is CancellationError {

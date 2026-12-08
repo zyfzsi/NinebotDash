@@ -579,6 +579,7 @@ fun MainScreen(
             onTravelModeChange = { runtime.setNavTravelMode(it) },
             onMotorcycleAvoidHighwayChange = { runtime.setNavMotorcycleAvoidHighway(it) },
             onSimpleModeChange = { runtime.setNavSimpleModeEnabled(it) },
+            onNorthUpChange = { runtime.setNavNorthUpEnabled(it) },
             onDarkMapBackdropChange = { runtime.setNavDarkMapBackdropEnabled(it) },
             onDemoNavigationChange = { runtime.setDemoNavigationEnabled(it) },
             onSearchSuggestions = { runtime.searchNavigationSuggestions(it) },

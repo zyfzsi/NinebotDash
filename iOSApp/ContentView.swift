@@ -1757,447 +1757,17 @@ private struct SettingsSheet: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             Form {
-                Section("面板外观") {
-                    Picker("面板外观", selection: $appearance) {
-                        ForEach(PanelAppearance.allCases, id: \.self) { choice in
-                            Text(choice.title).tag(choice)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
+                appearanceSection
 
-                Section("功能") {
-                    NavigationLink(value: Subpage.navigation) {
-                        SettingsLabel(
-                            title: "高德骑行导航",
-                            subtitle: controller.amapKeyConfigured
-                                ? "已配置 Key，\(controller.navTravelMode.displayName)"
-                                : "尚未配置高德 Key",
-                            icon: "location.north.line.fill",
-                            tint: DS.accent
-                        )
-                    }
-                    NavigationLink(value: Subpage.battery) {
-                        SettingsLabel(
-                            title: "电量与电压",
-                            subtitle: controller.resolvedBattery.summaryText,
-                            icon: "battery.75percent",
-                            tint: DS.green
-                        )
-                    }
-                    if controller.dashboardModel.brand != .zeeho {
-                        NavigationLink(value: Subpage.ble) {
-                            SettingsLabel(
-                                title: "九号车辆蓝牙",
-                                subtitle: controller.hasValidBLECredentials
-                                    ? "已保存凭证，\(controller.bleState.statusText)"
-                                    : "按车上 P 键配对，或导入已有凭证",
-                                icon: "antenna.radiowaves.left.and.right",
-                                tint: DS.blue
-                            )
-                        }
-                        NavigationLink(value: Subpage.bikeLaunchAutomation) {
-                            SettingsLabel(
-                                title: "连接车辆蓝牙时打开 App",
-                                subtitle: "通过系统「快捷指令」上车自动拉起 App",
-                                icon: "bolt.circle.fill",
-                                tint: DS.amber
-                            )
-                        }
-                    }
-                    NavigationLink(value: Subpage.externalController) {
-                        SettingsLabel(
-                            title: "外接控制器",
-                            subtitle: controller.externalControllerConfig.enabled
-                                ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
-                                : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
-                            icon: "cpu",
-                            tint: DS.purple
-                        )
-                    }
-                }
+                generalSection
 
-                Section {
-                    Menu {
-                        ForEach(NinebotDashboardModel.groupedByBrand) { group in
-                            Section(group.brand.displayName) {
-                                ForEach(group.models) { model in
-                                    Button {
-                                        controller.dashboardModel = model
-                                    } label: {
-                                        Text(model.compactTitle)
-                                        Text(model.pickerSubtitle)
-                                        if model == controller.dashboardModel {
-                                            Image(systemName: "checkmark")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            SettingsLabel(
-                                title: "仪表尺寸",
-                                subtitle: controller.dashboardModel.pickerSubtitle,
-                                icon: "display",
-                                tint: DS.accent
-                            )
-                            Spacer(minLength: 8)
-                            HStack(spacing: 4) {
-                                Text(controller.dashboardModel.compactTitle)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DS.accentText)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                    }
-                    .tint(.primary)
+                dashboardSection
 
-                    HStack {
-                        Text("仪表地址")
-                        Spacer()
-                        TextField(
-                            controller.dashboardModel.brand == .zeeho
-                                ? "自动查找（默认 \(controller.dashboardModel.defaultIP)）"
-                                : controller.dashboardModel.defaultIP,
-                            text: $controller.targetIP
-                        )
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.decimalPad)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                nitroControllerSection
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("画面帧率")
-                        Picker("画面帧率", selection: $controller.targetFps) {
-                            ForEach(controller.dashboardModel.availableFpsOptions, id: \.self) { fps in
-                                Text("\(fps)").tag(fps)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        Text(fpsHint)
-                            .font(.caption)
-                            .foregroundStyle(fpsHintIsWarning ? DS.amber : Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 4)
+                homePreviewSection
 
-                    Toggle(isOn: $controller.keepAliveEnabled) {
-                        SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
-                    }
-                    Toggle(isOn: $controller.powerSavingEnabled) {
-                        SettingsLabel(
-                            title: "省电模式",
-                            subtitle: "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
-                            icon: "leaf.fill",
-                            tint: DS.green
-                        )
-                    }
-                    if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
-                        Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
-                            SettingsLabel(
-                                title: "连上仪表 Wi-Fi 自动投屏",
-                                subtitle: "需已保存有效蓝牙凭证；确认车辆在线后自动连蓝牙并开播（防家用路由误触）",
-                                icon: "play.circle.fill",
-                                tint: DS.green
-                            )
-                        }
-                        if let detected = controller.detectedDashboardWiFi {
-                            LabeledContent("已检测到仪表 Wi-Fi", value: detected.gatewayIP)
-                                .font(.caption.monospacedDigit())
-                        }
-                    }
-                    Toggle(isOn: $controller.antiPreemptKeepalive) {
-                        SettingsLabel(title: "防官方投屏抢屏", subtitle: "停车时保持画面持续刷新，避免后台「九号出行」抢回画面", icon: "shield.lefthalf.filled", tint: DS.amber)
-                    }
-                } header: {
-                    Text("仪表与投屏")
-                }
-
-                Section("测速与表盘") {
-                    if controller.dashboardModel.brand != .zeeho {
-                        Toggle(isOn: $controller.preferBLETelemetry) {
-                            SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: DS.blue)
-                        }
-                    }
-                    Toggle(isOn: $controller.weatherAlertEnabled) {
-                        SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
-                    }
-                    let nitroRGB = controller.nitroColorPreset.swatchRGB
-                    let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
-                    let nitroImmediate = controller.nitroStrobeDelaySec <= 0.01
-                    let nitroDelayBrief = controller.selectedTheme.capabilities.hasCustomNitroEffect
-                        ? "当前主题内置专属氮气特效（其他主题使用默认氮气）"
-                        : (nitroImmediate
-                            ? "检测到触发立即进入纯氮气"
-                            : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec))
-                    Toggle(isOn: $controller.nitroEnabled) {
-                        SettingsLabel(
-                            title: "氮气加速特效",
-                            subtitle: "触发原厂氮气或爆发加速时，\(nitroDelayBrief)",
-                            icon: "bolt.horizontal.fill",
-                            tint: nitroTint
-                        )
-                    }
-                    if controller.nitroEnabled {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("氮气特效配色")
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                                ForEach(NitroColorPreset.allCases) { preset in
-                                    let rgb = preset.swatchRGB
-                                    let swatch = Color(red: rgb.r / 255.0, green: rgb.g / 255.0, blue: rgb.b / 255.0)
-                                    let isSel = controller.nitroColorPreset == preset
-                                    Button {
-                                        controller.nitroColorPreset = preset
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            if preset.isRainbow {
-                                                Circle()
-                                                    .fill(
-                                                        AngularGradient(
-                                                            colors: [.cyan, .purple, .pink, .orange, .yellow, .green, .cyan],
-                                                            center: .center
-                                                        )
-                                                    )
-                                                    .frame(width: 9, height: 9)
-                                            } else {
-                                                Circle()
-                                                    .fill(swatch)
-                                                    .frame(width: 9, height: 9)
-                                            }
-                                            Text(preset.shortLabel)
-                                                .font(.caption.weight(isSel ? .semibold : .medium))
-                                                .foregroundStyle(isSel ? .primary : .secondary)
-                                                .lineLimit(1)
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .padding(.horizontal, 4)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .fill(isSel ? swatch.opacity(0.18) : Color.secondary.opacity(0.08))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .strokeBorder(isSel ? swatch.opacity(0.85) : Color.secondary.opacity(0.22), lineWidth: 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            Text(controller.nitroColorPreset.displayName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("氮气触发方式")
-                            Picker("氮气触发方式", selection: $controller.nitroMode) {
-                                ForEach(NitroTriggerMode.allCases) { mode in
-                                    Text(mode.shortLabel).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            Text(controller.nitroMode.displayName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("爆闪延迟")
-                                Spacer()
-                                Text(nitroImmediate
-                                    ? "0.0 秒 · 立即进入"
-                                    : String(format: "%.1f 秒", controller.nitroStrobeDelaySec))
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(nitroTint)
-                            }
-                            Slider(
-                                value: $controller.nitroStrobeDelaySec,
-                                in: NitroBoostConfig.minStrobeDelaySec...NitroBoostConfig.maxStrobeDelaySec,
-                                step: 0.1
-                            ) { editing in
-                                if !editing {
-                                    controller.logNitroStrobeDelayChange()
-                                }
-                            }
-                            .tint(nitroTint)
-                            Text(nitroImmediate
-                                ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
-                                : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）", controller.nitroStrobeDelaySec))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-
-                        if controller.nitroMode != .factoryOnly {
-                            Toggle(isOn: $controller.nitroAlgorithmCooldownEnabled) {
-                                SettingsLabel(
-                                    title: "算法氮气蓄力冷却",
-                                    subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? (nitroImmediate
-                                            ? "触发立即进纯氮气，静置 3 秒后回充"
-                                            : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec))
-                                        : (nitroImmediate
-                                            ? "已关闭冷却：加速触发后立即进入纯氮气"
-                                            : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec)),
-                                    icon: "flame.fill",
-                                    tint: nitroTint
-                                )
-                            }
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("算法触发灵敏度")
-                                Picker("算法触发灵敏度", selection: $controller.nitroSensitivity) {
-                                    ForEach(NitroSensitivity.allCases) { sens in
-                                        Text(sens.shortLabel).tag(sens)
-                                    }
-                                }
-                                .pickerStyle(.segmented)
-                                .labelsHidden()
-                                Text(controller.nitroSensitivity.displayName)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                    Toggle(isOn: $controller.imuFusionEnabled) {
-                        SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: DS.accent)
-                    }
-                    if controller.imuFusionEnabled {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("加速跟手度")
-                            Picker("加速跟手度", selection: $controller.gpsLagCompensationSec) {
-                                Text("轻度").tag(0.8)
-                                Text("标准").tag(1.4)
-                                Text("激进").tag(2.0)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("速度表满刻度（km/h）")
-                        Picker("速度表满刻度", selection: $controller.maxScaleKmh) {
-                            Text("60").tag(60.0)
-                            Text("80").tag(80.0)
-                            Text("100").tag(100.0)
-                            Text("120").tag(120.0)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section("网页预览服务") {
-                    Toggle(isOn: Binding(
-                        get: { controller.isPreviewServerRunning },
-                        set: { controller.setPreviewServerEnabled($0) }
-                    )) {
-                        SettingsLabel(
-                            title: "网页预览",
-                            subtitle: controller.isPreviewServerRunning
-                                ? "同一局域网浏览器可查看画面与导出日志"
-                                : "默认关闭，调试时开启局域网浏览器预览与日志下载",
-                            icon: "globe",
-                            tint: DS.accent
-                        )
-                    }
-                    if controller.isPreviewServerRunning {
-                        HStack(spacing: 8) {
-                            Text(controller.httpPreviewURLString)
-                                .font(.footnote.monospaced())
-                                .foregroundStyle(DS.accentText)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button {
-                                UIPasteboard.general.string = controller.httpPreviewURLString
-                                copiedURLHint = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
-                            } label: {
-                                Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
-                                    .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("复制地址")
-                            if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
-                                Link(destination: url) {
-                                    Image(systemName: "arrow.up.right.square")
-                                        .foregroundStyle(DS.textSecondary)
-                                }
-                                .accessibilityLabel("本机打开")
-                            }
-                        }
-                        HStack {
-                            Text("服务端口")
-                            Spacer()
-                            TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
-                                .multilineTextAlignment(.trailing)
-                                .keyboardType(.numberPad)
-                                .font(.body.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        Button("应用端口并重启预览服务") {
-                            controller.startPreviewServer()
-                        }
-                    }
-                }
-
-                Section("关于") {
-                    LabeledContent("版本", value: controller.appVersionLabel)
-                    Button {
-                        if controller.isUpdateAvailable {
-                            let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
-                            if let url = URL(string: target) { openURL(url) }
-                        } else {
-                            controller.checkForUpdates(manual: true)
-                        }
-                    } label: {
-                        HStack {
-                            SettingsLabel(
-                                title: controller.isUpdateAvailable ? "下载新版本" : "检查更新",
-                                subtitle: controller.updateStatusText,
-                                icon: "arrow.triangle.2.circlepath",
-                                tint: DS.accent
-                            )
-                            Spacer()
-                            if controller.isCheckingForUpdates {
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .tint(.primary)
-                    .disabled(controller.isCheckingForUpdates)
-
-                    SettingsNavRow(title: "GitHub 发布页", icon: "arrow.up.right.square", tint: DS.textTertiary) {
-                        let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
-                        if let url = URL(string: target) { openURL(url) }
-                    }
-                    SettingsNavRow(
-                        title: "本次更新内容",
-                        subtitle: "\(WhatsNewCatalog.current.versionBadge) 社区致谢与新功能",
-                        icon: "sparkles",
-                        tint: DS.purple,
-                        action: onOpenWhatsNew
-                    )
-                    SettingsNavRow(title: "免费声明与使用步骤", icon: "info.circle", tint: DS.amber, action: onOpenWelcomeNotice)
-                    LabeledContent("本机地址", value: controller.localIP)
-                }
+                aboutSection
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -2210,11 +1780,7 @@ private struct SettingsSheet: View {
             .navigationDestination(for: Subpage.self) { subpage in
                 switch subpage {
                 case .navigation:
-                    NavigationSheetView(
-                        controller: controller,
-                        embedsInNavigationStack: false,
-                        onDone: popSubpage
-                    )
+                    NavigationSheetView(controller: controller)
                 case .battery:
                     BatterySettingsView(
                         controller: controller,
@@ -2257,6 +1823,488 @@ private struct SettingsSheet: View {
             return controller.targetFps >= 60
         }
         return controller.targetFps > 15
+    }
+
+    /// Extracted from the dashboard-size Menu: this 5-level nested ForEach/Section/Button
+    /// block can exceed Swift's type-check budget when inlined (intermittent
+    /// "unable to type-check this expression" failure). Moving it into its own @ViewBuilder
+    /// property keeps the body type-check fast. No behaviour change.
+    @ViewBuilder
+    private var dashboardModelMenuItems: some View {
+        ForEach(NinebotDashboardModel.groupedByBrand) { group in
+            Section(group.brand.displayName) {
+                ForEach(group.models) { model in
+                    Button {
+                        controller.dashboardModel = model
+                    } label: {
+                        Text(model.compactTitle)
+                        Text(model.pickerSubtitle)
+                        if model == controller.dashboardModel {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Extracted from the nitro color-swatch grid. Each swatch cell is a large nested
+    /// HStack/if-else(AngularGradient)/modifier-chain expression; inlined inside the
+    /// LazyVGrid/ForEach it can exceed Swift's type-check budget (intermittent
+    /// "unable to type-check this expression"). Giving it its own function with an
+    /// explicit `some View` return cuts the type-check context. No behaviour change.
+    private func nitroColorSwatchLabel(preset: NitroColorPreset, swatch: Color, isSel: Bool) -> some View {
+        HStack(spacing: 5) {
+            if preset.isRainbow {
+                Circle()
+                    .fill(
+                        AngularGradient(
+                            colors: [.cyan, .purple, .pink, .orange, .yellow, .green, .cyan],
+                            center: .center
+                        )
+                    )
+                    .frame(width: 9, height: 9)
+            } else {
+                Circle()
+                    .fill(swatch)
+                    .frame(width: 9, height: 9)
+            }
+            Text(preset.shortLabel)
+                .font(.caption.weight(isSel ? .semibold : .medium))
+                .foregroundStyle(isSel ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSel ? swatch.opacity(0.18) : Color.secondary.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isSel ? swatch.opacity(0.85) : Color.secondary.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var appearanceSection: some View {
+        Section("面板外观") {
+            Picker("面板外观", selection: $appearance) {
+                ForEach(PanelAppearance.allCases, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+    }
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var generalSection: some View {
+        Section("功能") {
+            NavigationLink(value: Subpage.navigation) {
+                SettingsLabel(
+                    title: "高德骑行导航",
+                    subtitle: controller.amapKeyConfigured
+                        ? "已配置 Key，\(controller.navTravelMode.displayName)"
+                        : "尚未配置高德 Key",
+                    icon: "location.north.line.fill",
+                    tint: DS.accent
+                )
+            }
+            NavigationLink(value: Subpage.battery) {
+                SettingsLabel(
+                    title: "电量与电压",
+                    subtitle: controller.resolvedBattery.summaryText,
+                    icon: "battery.75percent",
+                    tint: DS.green
+                )
+            }
+            if controller.dashboardModel.brand != .zeeho {
+                NavigationLink(value: Subpage.ble) {
+                    SettingsLabel(
+                        title: "九号车辆蓝牙",
+                        subtitle: controller.hasValidBLECredentials
+                            ? "已保存凭证，\(controller.bleState.statusText)"
+                            : "按车上 P 键配对，或导入已有凭证",
+                        icon: "antenna.radiowaves.left.and.right",
+                        tint: DS.blue
+                    )
+                }
+                NavigationLink(value: Subpage.bikeLaunchAutomation) {
+                    SettingsLabel(
+                        title: "连接车辆蓝牙时打开 App",
+                        subtitle: "通过系统「快捷指令」上车自动拉起 App",
+                        icon: "bolt.circle.fill",
+                        tint: DS.amber
+                    )
+                }
+            }
+            NavigationLink(value: Subpage.externalController) {
+                SettingsLabel(
+                    title: "外接控制器",
+                    subtitle: controller.externalControllerConfig.enabled
+                        ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
+                        : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
+                    icon: "cpu",
+                    tint: DS.purple
+                )
+            }
+    }
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var dashboardSection: some View {
+        Section {
+            Menu {
+                dashboardModelMenuItems
+            } label: {
+                HStack(spacing: 12) {
+                    SettingsLabel(
+                        title: "仪表尺寸",
+                        subtitle: controller.dashboardModel.pickerSubtitle,
+                        icon: "display",
+                        tint: DS.accent
+                    )
+                    Spacer(minLength: 8)
+                    HStack(spacing: 4) {
+                        Text(controller.dashboardModel.compactTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.accentText)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .tint(.primary)
+
+            HStack {
+                Text("仪表地址")
+                Spacer()
+                TextField(
+                    controller.dashboardModel.brand == .zeeho
+                        ? "自动查找（默认 \(controller.dashboardModel.defaultIP)）"
+                        : controller.dashboardModel.defaultIP,
+                    text: $controller.targetIP
+                )
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.decimalPad)
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("画面帧率")
+                Picker("画面帧率", selection: $controller.targetFps) {
+                    ForEach(controller.dashboardModel.availableFpsOptions, id: \.self) { fps in
+                        Text("\(fps)").tag(fps)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(fpsHint)
+                    .font(.caption)
+                    .foregroundStyle(fpsHintIsWarning ? DS.amber : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+
+            Toggle(isOn: $controller.keepAliveEnabled) {
+                SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
+            }
+            Toggle(isOn: $controller.powerSavingEnabled) {
+                SettingsLabel(
+                    title: "省电模式",
+                    subtitle: "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                    icon: "leaf.fill",
+                    tint: DS.green
+                )
+            }
+            if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
+                Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
+                    SettingsLabel(
+                        title: "连上仪表 Wi-Fi 自动投屏",
+                        subtitle: "需已保存有效蓝牙凭证；确认车辆在线后自动连蓝牙并开播（防家用路由误触）",
+                        icon: "play.circle.fill",
+                        tint: DS.green
+                    )
+                }
+                if let detected = controller.detectedDashboardWiFi {
+                    LabeledContent("已检测到仪表 Wi-Fi", value: detected.gatewayIP)
+                        .font(.caption.monospacedDigit())
+                }
+            }
+            Toggle(isOn: $controller.antiPreemptKeepalive) {
+                SettingsLabel(title: "防官方投屏抢屏", subtitle: "停车时保持画面持续刷新，避免后台「九号出行」抢回画面", icon: "shield.lefthalf.filled", tint: DS.amber)
+            }
+        } header: {
+            Text("仪表与投屏")
+    }
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var nitroControllerSection: some View {
+        Section("测速与表盘") {
+            if controller.dashboardModel.brand != .zeeho {
+                Toggle(isOn: $controller.preferBLETelemetry) {
+                    SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: DS.blue)
+                }
+            }
+            Toggle(isOn: $controller.weatherAlertEnabled) {
+                SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
+            }
+            let nitroRGB = controller.nitroColorPreset.swatchRGB
+            let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
+            let nitroImmediate = controller.nitroStrobeDelaySec <= 0.01
+            let nitroDelayBrief = nitroImmediate
+                ? "检测到触发立即进入纯氮气"
+                : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec)
+            Toggle(isOn: $controller.nitroEnabled) {
+                SettingsLabel(
+                    title: "氮气加速特效",
+                    subtitle: "触发原厂氮气或爆发加速时，\(nitroDelayBrief)",
+                    icon: "bolt.horizontal.fill",
+                    tint: nitroTint
+                )
+            }
+            if controller.nitroEnabled {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("氮气特效配色")
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                        ForEach(NitroColorPreset.allCases) { preset in
+                            let rgb = preset.swatchRGB
+                            let swatch = Color(red: rgb.r / 255.0, green: rgb.g / 255.0, blue: rgb.b / 255.0)
+                            let isSel = controller.nitroColorPreset == preset
+                            Button {
+                                controller.nitroColorPreset = preset
+                            } label: {
+                                nitroColorSwatchLabel(preset: preset, swatch: swatch, isSel: isSel)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text(controller.nitroColorPreset.displayName)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("氮气触发方式")
+                    Picker("氮气触发方式", selection: $controller.nitroMode) {
+                        ForEach(NitroTriggerMode.allCases) { mode in
+                            Text(mode.shortLabel).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(controller.nitroMode.displayName)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("爆闪延迟")
+                        Spacer()
+                        Text(nitroImmediate
+                            ? "0.0 秒 · 立即进入"
+                            : String(format: "%.1f 秒", controller.nitroStrobeDelaySec))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(nitroTint)
+                    }
+                    Slider(
+                        value: $controller.nitroStrobeDelaySec,
+                        in: NitroBoostConfig.minStrobeDelaySec...NitroBoostConfig.maxStrobeDelaySec,
+                        step: 0.1
+                    ) { editing in
+                        if !editing {
+                            controller.logNitroStrobeDelayChange()
+                        }
+                    }
+                    .tint(nitroTint)
+                    Text(nitroImmediate
+                        ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                        : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）", controller.nitroStrobeDelaySec))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+
+                if controller.nitroMode != .factoryOnly {
+                    Toggle(isOn: $controller.nitroAlgorithmCooldownEnabled) {
+                        SettingsLabel(
+                            title: "算法氮气蓄力冷却",
+                            subtitle: controller.nitroAlgorithmCooldownEnabled
+                                ? (nitroImmediate
+                                    ? "触发立即进纯氮气，静置 3 秒后回充"
+                                    : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec))
+                                : (nitroImmediate
+                                    ? "已关闭冷却：加速触发后立即进入纯氮气"
+                                    : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec)),
+                            icon: "flame.fill",
+                            tint: nitroTint
+                        )
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("算法触发灵敏度")
+                        Picker("算法触发灵敏度", selection: $controller.nitroSensitivity) {
+                            ForEach(NitroSensitivity.allCases) { sens in
+                                Text(sens.shortLabel).tag(sens)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        Text(controller.nitroSensitivity.displayName)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Toggle(isOn: $controller.imuFusionEnabled) {
+                SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: DS.accent)
+            }
+            if controller.imuFusionEnabled {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("加速跟手度")
+                    Picker("加速跟手度", selection: $controller.gpsLagCompensationSec) {
+                        Text("轻度").tag(0.8)
+                        Text("标准").tag(1.4)
+                        Text("激进").tag(2.0)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                .padding(.vertical, 4)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("速度表满刻度（km/h）")
+                Picker("速度表满刻度", selection: $controller.maxScaleKmh) {
+                    Text("60").tag(60.0)
+                    Text("80").tag(80.0)
+                    Text("100").tag(100.0)
+                    Text("120").tag(120.0)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(.vertical, 4)
+    }
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var homePreviewSection: some View {
+        Section("网页预览服务") {
+            Toggle(isOn: Binding(
+                get: { controller.isPreviewServerRunning },
+                set: { controller.setPreviewServerEnabled($0) }
+            )) {
+                SettingsLabel(
+                    title: "网页预览",
+                    subtitle: controller.isPreviewServerRunning
+                        ? "同一局域网浏览器可查看画面与导出日志"
+                        : "默认关闭，调试时开启局域网浏览器预览与日志下载",
+                    icon: "globe",
+                    tint: DS.accent
+                )
+            }
+            if controller.isPreviewServerRunning {
+                HStack(spacing: 8) {
+                    Text(controller.httpPreviewURLString)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(DS.accentText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        UIPasteboard.general.string = controller.httpPreviewURLString
+                        copiedURLHint = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
+                    } label: {
+                        Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
+                            .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("复制地址")
+                    if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
+                        Link(destination: url) {
+                            Image(systemName: "arrow.up.right.square")
+                                .foregroundStyle(DS.textSecondary)
+                        }
+                        .accessibilityLabel("本机打开")
+                    }
+                }
+                HStack {
+                    Text("服务端口")
+                    Spacer()
+                    TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Button("应用端口并重启预览服务") {
+                    controller.startPreviewServer()
+                }
+            }
+    }
+    }
+
+    /// Extracted from settings Form body so each type-check stays small.
+    @ViewBuilder
+    private var aboutSection: some View {
+        Section("关于") {
+            LabeledContent("版本", value: controller.appVersionLabel)
+            Button {
+                if controller.isUpdateAvailable {
+                    let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
+                    if let url = URL(string: target) { openURL(url) }
+                } else {
+                    controller.checkForUpdates(manual: true)
+                }
+            } label: {
+                HStack {
+                    SettingsLabel(
+                        title: controller.isUpdateAvailable ? "下载新版本" : "检查更新",
+                        subtitle: controller.updateStatusText,
+                        icon: "arrow.triangle.2.circlepath",
+                        tint: DS.accent
+                    )
+                    Spacer()
+                    if controller.isCheckingForUpdates {
+                        ProgressView()
+                    }
+                }
+            }
+            .tint(.primary)
+            .disabled(controller.isCheckingForUpdates)
+
+            SettingsNavRow(title: "GitHub 发布页", icon: "arrow.up.right.square", tint: DS.textTertiary) {
+                let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
+                if let url = URL(string: target) { openURL(url) }
+            }
+            SettingsNavRow(
+                title: "本次更新内容",
+                subtitle: "\(WhatsNewCatalog.current.versionBadge) 社区致谢与新功能",
+                icon: "sparkles",
+                tint: DS.purple,
+                action: onOpenWhatsNew
+            )
+            SettingsNavRow(title: "免费声明与使用步骤", icon: "info.circle", tint: DS.amber, action: onOpenWelcomeNotice)
+            LabeledContent("本机地址", value: controller.localIP)
+    }
     }
 
     private var fpsHint: String {
