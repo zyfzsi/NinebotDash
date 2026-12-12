@@ -1575,7 +1575,11 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
         } else {
             "小哈锂电：等待电量广播…" to DashColors.Amber
         }
-        state.bleState.isConnected -> battery.summaryText to DashColors.Green
+        state.bleState.isConnected -> if (battery.sourceKind == BatterySourceKind.NONE) {
+            "已连车辆蓝牙，等待电量/电压回传…" to DashColors.Amber
+        } else {
+            battery.summaryText to DashColors.Green
+        }
         battery.sourceKind == BatterySourceKind.NONE ->
             (if (state.dashboardModel.brand == DashboardBrand.ZEEHO) {
                 "未接入（可连蓝牙 BMS/计量模块或小哈锂电）"

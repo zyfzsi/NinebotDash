@@ -191,7 +191,13 @@ fun SettingsSheet(
                 RowDivider()
                 ListRow(
                     title = "电量与电压",
-                    subtitle = state.resolvedBattery.summaryText,
+                    subtitle = if (state.bleState.isConnected &&
+                        state.resolvedBattery.sourceKind == com.zyfzsi.ninebotdash.core.battery.BatterySourceKind.NONE
+                    ) {
+                        "已连车辆蓝牙，等待电量/电压回传…"
+                    } else {
+                        state.resolvedBattery.summaryText
+                    },
                     icon = Icons.Default.BatteryChargingFull,
                     iconTint = DashColors.Green,
                     onClick = onOpenBatterySettings

@@ -987,7 +987,10 @@ struct ContentView: View {
                 if b.sourceKind == .xiaohaBLE { return ("小哈锂电：\(b.summaryText)", DS.green) }
                 return ("小哈锂电：等待电量广播…", DS.amber)
             }
-            if controller.bleState.isConnected { return (b.summaryText, DS.green) }
+            if controller.bleState.isConnected {
+                if b.sourceKind == .none { return ("已连车辆蓝牙，等待电量/电压回传…", DS.amber) }
+                return (b.summaryText, DS.green)
+            }
             if b.sourceKind == .none {
                 let emptyHint = controller.dashboardModel.brand == .zeeho
                     ? "未接入（可连蓝牙 BMS/计量模块或小哈锂电）"
@@ -1925,7 +1928,9 @@ private struct SettingsSheet: View {
                     NavigationLink(value: Subpage.battery) {
                         SettingsLabel(
                             title: "电量与电压",
-                            subtitle: controller.resolvedBattery.summaryText,
+                            subtitle: (controller.bleState.isConnected && controller.resolvedBattery.sourceKind == .none)
+                                ? "已连车辆蓝牙，等待电量/电压回传…"
+                                : controller.resolvedBattery.summaryText,
                             icon: "battery.75percent",
                             tint: DS.green
                         )

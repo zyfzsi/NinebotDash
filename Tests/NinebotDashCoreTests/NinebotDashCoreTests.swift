@@ -10102,6 +10102,66 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 15.0))
         XCTAssertFalse(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 15.1), "After 2.6s veil ease window completes, parked gate must throttle back to idle")
     }
+
+    func testSlowBleWithNosAndGearDoesNotStarvePowerOrLowFreqBattery() throws {
+        // Reproduces Issue #136: ~6 Hz lock-screen / HarmonyOS BLE link with BOTH factory NOS (0x5E)
+        // and real gear (0x09, e.g. OUT & PROUD theme) active must still poll live motor power (0xBD)
+        // and low-frequency battery/voltage (0xB5/0x33) without starving either to `--`.
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 320) // 32.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 1150) // 1150 W
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 27)  // 27 %
+        vehicle.setRegister(board: 0x01, register: 0x33, uint16LE: 7400) // 74.00 V
+        vehicle.setRegister(board: 0x01, register: 0x5E, uint16LE: 100) // Factory NOS 100% present ([100, 0])
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 2)   // Gear D
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0, requestTimeoutSec: 0.4, pollIntervalSec: 0.16,
+            registerCooldownSec: 10.0, maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06, reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(.standard)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let deadline = Date().addingTimeInterval(4.5)
+        while Date() < deadline {
+            if client.readStats.ok >= 18 && client.telemetry.powerWatts != nil && client.telemetry.batteryPercent != nil {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        let snap = client.telemetry
+        client.disconnect()
+        client.syncBarrier()
+
+        let reqs = vehicle.auditedRequests.filter { !$0.isHandshake }
+        let speedPolls = reqs.filter { $0.board == 0x01 && $0.register == 0x26 }.count
+        let powerPolls = reqs.filter { $0.board == 0x01 && $0.register == 0xBD }.count
+        let batteryPolls = reqs.filter { $0.board == 0x01 && $0.register == 0xB5 }.count
+        let nosPolls = reqs.filter { $0.board == 0x01 && $0.register == 0x5E }.count
+        let gearPolls = reqs.filter { $0.board == 0x01 && $0.register == 0x09 }.count
+
+        XCTAssertGreaterThanOrEqual(speedPolls, 3)
+        XCTAssertGreaterThanOrEqual(powerPolls, 2, "Slow BLE (~6 Hz) with NOS+GEAR active must not starve 0x01:0xBD power")
+        XCTAssertGreaterThanOrEqual(batteryPolls, 1, "Slow BLE (~6 Hz) with NOS+GEAR active must not starve low-freq battery")
+        XCTAssertGreaterThanOrEqual(nosPolls, 1)
+        XCTAssertGreaterThanOrEqual(gearPolls, 1)
+        XCTAssertEqual(snap.powerWatts ?? 0, 1150.0, accuracy: 0.5)
+        XCTAssertEqual(snap.batteryPercent, 27)
+
+        // Slow-changing low-frequency registers remain fresh across 30s slow-link laps and expire at 46s
+        var tel = VehicleBLETelemetry()
+        XCTAssertTrue(tel.applyDecodedPayload(Data([27, 0]), for: .battery, uptime: 100.0))
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0xE8, 0x1C]), for: .voltage, voltageScale: 0.01, uptime: 100.0))
+        XCTAssertEqual(tel.freshReadings(at: 130.0).batteryPercent, 27)
+        XCTAssertNotNil(tel.freshReadings(at: 130.0).packVoltageVolts)
+        XCTAssertNil(tel.freshReadings(at: 146.0).batteryPercent)
+        XCTAssertNil(tel.freshReadings(at: 146.0).packVoltageVolts)
+    }
 }
 
 private final class StubGearDashCanvas: DashCanvas {
