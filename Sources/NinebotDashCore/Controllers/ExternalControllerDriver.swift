@@ -189,7 +189,7 @@ public enum ExternalControllerRegistry {
 
     public static func matchedKind(for device: BLEDiscoveredDevice) -> ExternalControllerKind? {
         // Check specific controller signatures before broad fallback matches.
-        let probeOrder: [ExternalControllerKind] = [.yanxin, .bst, .fardriver, .lingbo, .suniu, .spd, .aptAusi, .ausi, .aptA8, .aptLegacy]
+        let probeOrder: [ExternalControllerKind] = [.bst, .yanxin, .fardriver, .lingbo, .suniu, .spd, .aptAusi, .ausi, .aptA8, .aptLegacy]
         for kind in probeOrder {
             let driver = makeDriver(for: kind)
             if driver.matchesDiscoveredDevice(device) {
