@@ -4343,7 +4343,12 @@ class NinebotDashCoreTest {
     fun testNitroStrobeDelayConfigAndRealtimeSensitivityParity() {
         assertEquals(2.0, NitroBoostConfig.DEFAULT.strobeDelaySec, 1e-6)
         assertEquals(0.0, NitroBoostConfig.MIN_STROBE_DELAY_SEC, 1e-6)
-        assertEquals(3.0, NitroBoostConfig.MAX_STROBE_DELAY_SEC, 1e-6)
+        assertEquals(3.0, NitroBoostConfig.MAX_FINITE_STROBE_DELAY_SEC, 1e-6)
+        assertEquals(3.1, NitroBoostConfig.INFINITE_STROBE_DELAY_SEC, 1e-6)
+        assertEquals(NitroBoostConfig.INFINITE_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC, 1e-6)
+        assertFalse(NitroBoostConfig.isInfiniteStrobeDelay(3.0))
+        assertTrue(NitroBoostConfig.isInfiniteStrobeDelay(NitroBoostConfig.INFINITE_STROBE_DELAY_SEC))
+        assertTrue(NitroBoostConfig.isInfiniteStrobeDelay(Double.POSITIVE_INFINITY))
         assertEquals(4, NitroSensitivity.entries.size)
         assertEquals(NitroSensitivity.REALTIME, NitroSensitivity.fromRaw("realtime"))
         assertEquals(NitroSensitivity.REALTIME, NitroSensitivity.fromRaw("REALTIME"))
@@ -4356,13 +4361,22 @@ class NinebotDashCoreTest {
             factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
         )
         assertEquals(0.0, lowOut.strobeDelaySec, 1e-6)
+        val finiteMaxOut = clampEngine.step(
+            config = NitroBoostConfig(enabled = true, strobeDelaySec = 3.0),
+            dt = 0.05, speedKmh = 0.0, vehiclePowerWatts = 0.0, longitudinalG = 0.0,
+            batteryNominalVoltage = 72, batteryVoltageVolts = 76.0, bleConnected = false,
+            factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+        )
+        assertEquals(3.0, finiteMaxOut.strobeDelaySec, 1e-6)
+        assertFalse(NitroBoostConfig.isInfiniteStrobeDelay(finiteMaxOut.strobeDelaySec))
         val highOut = clampEngine.step(
             config = NitroBoostConfig(enabled = true, strobeDelaySec = 8.0),
             dt = 0.05, speedKmh = 0.0, vehiclePowerWatts = 0.0, longitudinalG = 0.0,
             batteryNominalVoltage = 72, batteryVoltageVolts = 76.0, bleConnected = false,
             factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
         )
-        assertEquals(3.0, highOut.strobeDelaySec, 1e-6)
+        assertEquals(NitroBoostConfig.INFINITE_STROBE_DELAY_SEC, highOut.strobeDelaySec, 1e-6)
+        assertTrue(NitroBoostConfig.isInfiniteStrobeDelay(highOut.strobeDelaySec))
 
         val rtBle = NitroBoostEngine()
         val rtCfg = NitroBoostConfig(

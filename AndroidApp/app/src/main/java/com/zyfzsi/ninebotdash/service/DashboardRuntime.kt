@@ -743,12 +743,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
         val nitroColor = NitroColorPreset.fromRaw(prefs.getString("nd_nitro_color", NitroColorPreset.PURPLE.rawValue))
-        val nitroStrobeDelay = ((prefs.getFloat(
+        val rawNitroStrobeDelay = prefs.getFloat(
             "nd_nitro_strobe_delay_sec",
             NitroBoostConfig.DEFAULT_STROBE_DELAY_SEC.toFloat()
-        ).toDouble() * 10.0).roundToInt() / 10.0).coerceIn(
-            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
-            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        ).toDouble()
+        val nitroStrobeDelay = NitroBoostConfig.clampStrobeDelay(
+            if (rawNitroStrobeDelay.isFinite()) (rawNitroStrobeDelay * 10.0).roundToInt() / 10.0 else rawNitroStrobeDelay
         )
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(25.0, 160.0)
@@ -2095,15 +2095,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun setNitroStrobeDelaySec(sec: Double) {
-        val snapped = (sec * 10.0).roundToInt() / 10.0
-        val clamped = snapped.coerceIn(
-            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
-            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        val clamped = NitroBoostConfig.clampStrobeDelay(
+            if (sec.isFinite()) (sec * 10.0).roundToInt() / 10.0 else sec
         )
         if (kotlin.math.abs(clamped - _uiState.value.nitroStrobeDelaySec) < 1e-6) return
         prefs.edit().putFloat("nd_nitro_strobe_delay_sec", clamped.toFloat()).apply()
         _uiState.update { it.copy(nitroStrobeDelaySec = clamped) }
-        val label = if (clamped <= 0.01) "立即进入（0.0秒）" else String.format(Locale.US, "%.1f 秒", clamped)
+        val label = when {
+            NitroBoostConfig.isInfiniteStrobeDelay(clamped) -> "无限（仅双侧爆闪）"
+            clamped <= 0.01 -> "立即进入（0.0秒）"
+            else -> String.format(Locale.US, "%.1f 秒", clamped)
+        }
         appendLog("氮气爆闪延迟调整为：$label", "NOS")
     }
 

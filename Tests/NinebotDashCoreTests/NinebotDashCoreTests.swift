@@ -6516,7 +6516,12 @@ final class NinebotDashCoreTests: XCTestCase {
         // 1. Strobe delay config defaults, bounds, and propagation into NitroReading
         XCTAssertEqual(NitroBoostConfig.default.strobeDelaySec, 2.0, accuracy: 1e-6)
         XCTAssertEqual(NitroBoostConfig.minStrobeDelaySec, 0.0, accuracy: 1e-6)
-        XCTAssertEqual(NitroBoostConfig.maxStrobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.maxFiniteStrobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.infiniteStrobeDelaySec, 3.1, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.maxStrobeDelaySec, NitroBoostConfig.infiniteStrobeDelaySec, accuracy: 1e-6)
+        XCTAssertFalse(NitroBoostConfig.isInfiniteStrobeDelay(3.0))
+        XCTAssertTrue(NitroBoostConfig.isInfiniteStrobeDelay(NitroBoostConfig.infiniteStrobeDelaySec))
+        XCTAssertTrue(NitroBoostConfig.isInfiniteStrobeDelay(.infinity))
         XCTAssertEqual(NitroSensitivity.allCases.count, 4)
         XCTAssertEqual(NitroSensitivity.fromRaw("realtime"), .realtime)
         XCTAssertEqual(NitroSensitivity.fromRaw("REALTIME"), .realtime)
@@ -6529,13 +6534,22 @@ final class NinebotDashCoreTests: XCTestCase {
             factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
         )
         XCTAssertEqual(lowOut.strobeDelaySec, 0.0, accuracy: 1e-6)
+        let finiteMaxOut = clampEngine.step(
+            config: NitroBoostConfig(enabled: true, strobeDelaySec: 3.0),
+            dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertEqual(finiteMaxOut.strobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertFalse(NitroBoostConfig.isInfiniteStrobeDelay(finiteMaxOut.strobeDelaySec))
         let highOut = clampEngine.step(
             config: NitroBoostConfig(enabled: true, strobeDelaySec: 8.0),
             dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
             batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
             factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
         )
-        XCTAssertEqual(highOut.strobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(highOut.strobeDelaySec, NitroBoostConfig.infiniteStrobeDelaySec, accuracy: 1e-6)
+        XCTAssertTrue(NitroBoostConfig.isInfiniteStrobeDelay(highOut.strobeDelaySec))
 
         // 2. Realtime sensitivity with BLE power: triggers on gentle acceleration (far below 72V 1800W floor)
         //    with zero debounce, stays off at standstill, exits on steady cruise & braking, and re-ignites cleanly.
@@ -6718,6 +6732,33 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertEqual(fxLong.takeoverMix, 1.0, accuracy: 1e-6, "Past 3.0s + 0.72s dissolve, must lock at 100% Pure Nitro")
         XCTAssertEqual(fxLong.strobeMix, 0.0, accuracy: 1e-6)
+
+        // Infinite strobe delay (Issue #138): stay in Stage 1 dual-edge strobe indefinitely, never enter full-screen takeover
+        let fxInfinite = NitroOverlayFXState()
+        delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_004_000.0)
+        delaySnap.nitro = NitroReading(strobeDelaySec: NitroBoostConfig.infiniteStrobeDelaySec)
+        stepNitroOverlayFX(fx: fxInfinite, s: delaySnap, themeKey: "cyber")
+        delaySnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 90.0, intensity: 1.0, isFactorySource: false,
+            strobeDelaySec: NitroBoostConfig.infiniteStrobeDelaySec
+        )
+        for step in 1...240 { // +12.0s sustained Nitro -> must remain pure Stage 1 edge strobe!
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_004_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxInfinite, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxInfinite.strobeMix, 1.0, accuracy: 1e-6, "Infinite delay must keep dual-edge strobe active")
+        XCTAssertEqual(fxInfinite.takeoverMix, 0.0, accuracy: 1e-6, "Infinite delay must never enter full-screen takeover")
+        XCTAssertEqual(fxInfinite.shuttleMix, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(fxInfinite.edgeSteadyMix, 0.0, accuracy: 1e-6)
+        XCTAssertFalse(defaultNitroEffectIsFullyOpaque(fxInfinite))
+
+        // Static snapshot under infinite delay also stays in Stage 1 strobe (never opaque takeover)
+        let fxInfiniteSnap = NitroOverlayFXState()
+        stepNitroOverlayFX(fx: fxInfiniteSnap, s: delaySnap, themeKey: "cyber")
+        XCTAssertEqual(fxInfiniteSnap.strobeMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fxInfiniteSnap.takeoverMix, 0.0, accuracy: 1e-6)
+        XCTAssertFalse(defaultNitroEffectIsFullyOpaque(fxInfiniteSnap))
     }
 
     func testPluggableNitroEffectDispatchDefaultAndCustomOverride() throws {

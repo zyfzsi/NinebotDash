@@ -2102,12 +2102,15 @@ private struct SettingsSheet: View {
                     }
                     let nitroRGB = controller.nitroColorPreset.swatchRGB
                     let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
-                    let nitroImmediate = controller.nitroStrobeDelaySec <= 0.01
+                    let nitroInfinite = NitroBoostConfig.isInfiniteStrobeDelay(controller.nitroStrobeDelaySec)
+                    let nitroImmediate = !nitroInfinite && controller.nitroStrobeDelaySec <= 0.01
                     let nitroDelayBrief = activeDesc.capabilities.hasCustomNitroEffect
                         ? "当前主题内置专属氮气特效（其他主题使用默认氮气）"
-                        : (nitroImmediate
-                            ? "检测到触发立即进入纯氮气"
-                            : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec))
+                        : (nitroInfinite
+                            ? "仅双侧爆闪，保持原主题不切入整屏氮气画面"
+                            : (nitroImmediate
+                                ? "检测到触发立即进入纯氮气"
+                                : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec)))
                     Toggle(isOn: $controller.nitroEnabled) {
                         SettingsLabel(
                             title: "氮气加速特效",
@@ -2187,9 +2190,11 @@ private struct SettingsSheet: View {
                             HStack {
                                 Text("爆闪延迟")
                                 Spacer()
-                                Text(nitroImmediate
-                                    ? "0.0 秒 · 立即进入"
-                                    : String(format: "%.1f 秒", controller.nitroStrobeDelaySec))
+                                Text(nitroInfinite
+                                    ? "无限 · 仅爆闪"
+                                    : (nitroImmediate
+                                        ? "0.0 秒 · 立即进入"
+                                        : String(format: "%.1f 秒", controller.nitroStrobeDelaySec)))
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(nitroTint)
                             }
@@ -2203,9 +2208,11 @@ private struct SettingsSheet: View {
                                 }
                             }
                             .tint(nitroTint)
-                            Text(nitroImmediate
-                                ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
-                                : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）", controller.nitroStrobeDelaySec))
+                            Text(nitroInfinite
+                                ? "无限：仅显示左右双侧爆闪，保持原主题不进入整屏氮气画面"
+                                : (nitroImmediate
+                                    ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                                    : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（最左 0 秒立即进入，最右无限仅爆闪）", controller.nitroStrobeDelaySec)))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -2216,12 +2223,16 @@ private struct SettingsSheet: View {
                                 SettingsLabel(
                                     title: "算法氮气蓄力冷却",
                                     subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? (nitroImmediate
-                                            ? "触发立即进纯氮气，静置 3 秒后回充"
-                                            : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec))
-                                        : (nitroImmediate
-                                            ? "已关闭冷却：加速触发后立即进入纯氮气"
-                                            : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec)),
+                                        ? (nitroInfinite
+                                            ? "触发后仅双侧爆闪，静置 3 秒后回充"
+                                            : (nitroImmediate
+                                                ? "触发立即进纯氮气，静置 3 秒后回充"
+                                                : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec)))
+                                        : (nitroInfinite
+                                            ? "已关闭冷却：持续加速期间保持双侧爆闪"
+                                            : (nitroImmediate
+                                                ? "已关闭冷却：加速触发后立即进入纯氮气"
+                                                : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec))),
                                     icon: "flame.fill",
                                     tint: nitroTint
                                 )

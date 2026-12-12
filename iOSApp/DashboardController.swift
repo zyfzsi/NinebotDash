@@ -1930,9 +1930,14 @@ final class DashboardController: ObservableObject {
     }
 
     func logNitroStrobeDelayChange() {
-        let label = nitroStrobeDelaySec <= 0.01
-            ? "立即进入（0.0秒）"
-            : String(format: "%.1f 秒", nitroStrobeDelaySec)
+        let label: String
+        if NitroBoostConfig.isInfiniteStrobeDelay(nitroStrobeDelaySec) {
+            label = "无限（仅双侧爆闪）"
+        } else if nitroStrobeDelaySec <= 0.01 {
+            label = "立即进入（0.0秒）"
+        } else {
+            label = String(format: "%.1f 秒", nitroStrobeDelaySec)
+        }
         appendLog("氮气爆闪延迟调整为：\(label)", category: "NOS")
     }
 
@@ -2446,9 +2451,8 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_nitro_strobe_delay_sec") != nil {
             let rawDelay = d.double(forKey: "nd_nitro_strobe_delay_sec")
-            nitroStrobeDelaySec = min(
-                max((rawDelay * 10.0).rounded() / 10.0, NitroBoostConfig.minStrobeDelaySec),
-                NitroBoostConfig.maxStrobeDelaySec
+            nitroStrobeDelaySec = NitroBoostConfig.clampStrobeDelay(
+                rawDelay.isFinite ? (rawDelay * 10.0).rounded() / 10.0 : rawDelay
             )
         }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
