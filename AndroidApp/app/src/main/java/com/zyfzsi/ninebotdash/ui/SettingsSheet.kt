@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhonelinkLock
@@ -82,12 +83,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zyfzsi.ninebotdash.media.NowPlayingBridge
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
@@ -145,6 +148,15 @@ fun SettingsSheet(
     var showDashboardModelPicker by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+    val musicCtx = LocalContext.current
+    val musicGranted = remember { NowPlayingBridge.isNotificationAccessGranted(musicCtx) }
+    val musicSubtitle = remember(musicGranted) {
+        if (!musicGranted) {
+            "未开启 · 点此授权「通知使用权」，主题即可显示歌名 / 封面 / 歌词"
+        } else {
+            NowPlayingBridge.peek()?.statusSummary() ?: "已授权，等待音乐播放"
+        }
+    }
 
     if (showDashboardModelPicker) {
         DashboardModelPickerDialog(
@@ -225,6 +237,14 @@ fun SettingsSheet(
                     icon = Icons.Default.Memory,
                     iconTint = DashColors.Purple,
                     onClick = onOpenControllerSettings
+                )
+                RowDivider()
+                ListRow(
+                    title = "音乐与歌词（正在播放）",
+                    subtitle = musicSubtitle,
+                    icon = Icons.Default.MusicNote,
+                    iconTint = DashColors.Red,
+                    onClick = { NowPlayingBridge.openNotificationAccessSettings(musicCtx) }
                 )
             }
 

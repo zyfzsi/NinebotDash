@@ -423,7 +423,8 @@ data class TelemetrySnapshot(
     val weather: WeatherReading = WeatherReading(),
     val nitro: NitroReading = NitroReading(),
     val vehicleGear: VehicleGearReading = VehicleGearReading(),
-    val wallpaper: WallpaperPresentation = WallpaperPresentation()
+    val wallpaper: WallpaperPresentation = WallpaperPresentation(),
+    val nowPlaying: NowPlayingState = NowPlayingState()
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)

@@ -11,6 +11,7 @@ import com.zyfzsi.ninebotdash.core.navigation.NavigationMapPoint
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.navigation.NavigationTravelMode
 import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
+import com.zyfzsi.ninebotdash.core.telemetry.NowPlayingState
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
@@ -989,6 +990,7 @@ object FluxHostBindings {
             "nitro" -> FluxValue.HostVal(obj.nitro)
             "vehicleGear" -> FluxValue.HostVal(obj.vehicleGear)
             "wallpaper" -> FluxValue.HostVal(obj.wallpaper)
+            "nowPlaying" -> FluxValue.HostVal(obj.nowPlaying)
             "displayedTripDistanceKm" -> FluxValue.DoubleVal(obj.displayedTripDistanceKm)
             "usesVehicleTripDistance" -> FluxValue.BoolVal(obj.usesVehicleTripDistance)
             "displayedTripDurationSec" -> FluxValue.DoubleVal(obj.displayedTripDurationSec)
@@ -1065,6 +1067,33 @@ object FluxHostBindings {
             "alertText" -> FluxValue.StringVal(obj.alertText)
             "alertSinceSec" -> FluxValue.DoubleVal(obj.alertSinceSec)
             "hasData" -> FluxValue.BoolVal(obj.hasData)
+            else -> unknownProp(name, line)
+        }
+        is NowPlayingState -> when (name) {
+            "hasMedia" -> FluxValue.BoolVal(obj.hasMedia)
+            "title" -> FluxValue.StringVal(obj.title)
+            "artist" -> FluxValue.StringVal(obj.artist)
+            "album" -> FluxValue.StringVal(obj.album)
+            "source" -> FluxValue.StringVal(obj.source)
+            "isPlaying" -> FluxValue.BoolVal(obj.isPlaying)
+            "durationSec" -> FluxValue.DoubleVal(obj.durationSec)
+            "positionSec" -> FluxValue.DoubleVal(obj.positionSec)
+            "trackKey" -> FluxValue.StringVal(obj.trackKey)
+            "hasArtwork" -> FluxValue.BoolVal(obj.hasArtwork)
+            "artworkRevision" -> FluxValue.IntVal(obj.artworkRevision)
+            "hasLyrics" -> FluxValue.BoolVal(obj.hasLyrics)
+            "lyricIndex" -> FluxValue.IntVal(obj.lyricIndex)
+            "lyricLine" -> FluxValue.StringVal(obj.lyricLine)
+            "lyricChars" -> FluxValue.ArrayVal(FluxArrayBox(obj.lyricChars.mapTo(ArrayList()) { FluxValue.StringVal(it) }))
+            "lyricAdv" -> FluxValue.ArrayVal(FluxArrayBox(obj.lyricAdv.mapTo(ArrayList()) { FluxValue.DoubleVal(it) }))
+            "lyricPrevChar" -> FluxValue.StringVal(obj.lyricPrevChar)
+            "lyricCharCount" -> FluxValue.IntVal(obj.lyricCharCount)
+            "lyricReveal" -> FluxValue.DoubleVal(obj.lyricReveal)
+            "lyricLineProgress" -> FluxValue.DoubleVal(obj.lyricLineProgress)
+            "lyricElapsed" -> FluxValue.DoubleVal(obj.lyricElapsed)
+            "lyricDuration" -> FluxValue.DoubleVal(obj.lyricDuration)
+            "lyricDone" -> FluxValue.BoolVal(obj.lyricDone)
+            "lyricLineCount" -> FluxValue.IntVal(obj.lyricLineCount)
             else -> unknownProp(name, line)
         }
         is WallpaperPresentation -> when (name) {

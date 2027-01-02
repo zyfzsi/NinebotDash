@@ -583,6 +583,88 @@ public struct WallpaperPresentation: Equatable, Sendable {
     }
 }
 
+/// Host-side "now playing" snapshot for music-focused themes (e.g. Likeusic).
+/// Mirrors the Kotlin `NowPlayingState`; Android fills it from the media-session bridge,
+/// other platforms keep the default (no media) state.
+public struct NowPlayingState: Equatable, Sendable {
+    public var hasMedia: Bool
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var source: String
+    public var isPlaying: Bool
+    public var durationSec: Double
+    public var positionSec: Double
+    public var trackKey: String
+    public var hasArtwork: Bool
+    public var artworkRevision: Int
+    public var hasLyrics: Bool
+    public var lyricIndex: Int
+    public var lyricLine: String
+    public var lyricChars: [String]
+    public var lyricAdv: [Double]
+    public var lyricPrevChar: String
+    public var lyricCharCount: Int
+    public var lyricReveal: Double
+    public var lyricLineProgress: Double
+    public var lyricElapsed: Double
+    public var lyricDuration: Double
+    public var lyricDone: Bool
+    public var lyricLineCount: Int
+
+    public init(
+        hasMedia: Bool = false,
+        title: String = "",
+        artist: String = "",
+        album: String = "",
+        source: String = "",
+        isPlaying: Bool = false,
+        durationSec: Double = 0,
+        positionSec: Double = 0,
+        trackKey: String = "",
+        hasArtwork: Bool = false,
+        artworkRevision: Int = 0,
+        hasLyrics: Bool = false,
+        lyricIndex: Int = -1,
+        lyricLine: String = "",
+        lyricChars: [String] = [],
+        lyricAdv: [Double] = [],
+        lyricPrevChar: String = "",
+        lyricCharCount: Int = 0,
+        lyricReveal: Double = 0,
+        lyricLineProgress: Double = 0,
+        lyricElapsed: Double = 0,
+        lyricDuration: Double = 0,
+        lyricDone: Bool = false,
+        lyricLineCount: Int = 0
+    ) {
+        self.hasMedia = hasMedia
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.source = source
+        self.isPlaying = isPlaying
+        self.durationSec = durationSec
+        self.positionSec = positionSec
+        self.trackKey = trackKey
+        self.hasArtwork = hasArtwork
+        self.artworkRevision = artworkRevision
+        self.hasLyrics = hasLyrics
+        self.lyricIndex = lyricIndex
+        self.lyricLine = lyricLine
+        self.lyricChars = lyricChars
+        self.lyricAdv = lyricAdv
+        self.lyricPrevChar = lyricPrevChar
+        self.lyricCharCount = lyricCharCount
+        self.lyricReveal = lyricReveal
+        self.lyricLineProgress = lyricLineProgress
+        self.lyricElapsed = lyricElapsed
+        self.lyricDuration = lyricDuration
+        self.lyricDone = lyricDone
+        self.lyricLineCount = lyricLineCount
+    }
+}
+
 /// Applies the 25 km/h display setting to a single speed reading.
 public func dashboardDisplaySpeedKmh(_ speedKmh: Double, maxScaleKmh: Double) -> Double {
     maxScaleKmh == 25 ? min(speedKmh, maxScaleKmh) : speedKmh
@@ -663,6 +745,9 @@ public struct TelemetrySnapshot: Sendable {
     /// Optional per-theme static custom wallpaper readability parameters (active only when theme declares `customWallpaper: true`).
     public var wallpaper: WallpaperPresentation
 
+    /// Host-side "now playing" media + lyric state consumed by music-focused hot themes (`s.nowPlaying.*`).
+    public var nowPlaying: NowPlayingState
+
     public init(
         speedKmh: Double = 0,
         maxSpeedKmh: Double = 0,
@@ -703,7 +788,8 @@ public struct TelemetrySnapshot: Sendable {
         weather: WeatherReading = WeatherReading(),
         nitro: NitroReading = NitroReading(),
         vehicleGear: VehicleGearReading = VehicleGearReading(),
-        wallpaper: WallpaperPresentation = WallpaperPresentation()
+        wallpaper: WallpaperPresentation = WallpaperPresentation(),
+        nowPlaying: NowPlayingState = NowPlayingState()
     ) {
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
@@ -745,6 +831,7 @@ public struct TelemetrySnapshot: Sendable {
         self.nitro = nitro
         self.vehicleGear = vehicleGear
         self.wallpaper = wallpaper
+        self.nowPlaying = nowPlaying
     }
 
     /// Prefers Gen2 original vehicle trip distance (`0x01:0xB9`) when live & non-simulated, falling back to App stats.

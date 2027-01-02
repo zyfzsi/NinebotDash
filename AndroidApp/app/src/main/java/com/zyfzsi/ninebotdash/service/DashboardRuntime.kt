@@ -128,6 +128,7 @@ import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
 import com.zyfzsi.ninebotdash.http.AndroidHttpPreviewServer
 import com.zyfzsi.ninebotdash.http.PreviewStatusPayload
 import com.zyfzsi.ninebotdash.nav.AndroidDarkMapTileManager
+import com.zyfzsi.ninebotdash.media.NowPlayingBridge
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import com.zyfzsi.ninebotdash.renderer.screenProfile
@@ -411,7 +412,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         )
     }
 
-    private val renderer = AndroidDashboardRenderer(appContext, hotThemeStore = hotThemeStore)
+    private val renderer = AndroidDashboardRenderer(appContext, hotThemeStore = hotThemeStore).apply {
+        nowPlayingSource = NowPlayingBridge.get(appContext)
+    }
     val wallpaperStore = AndroidCustomWallpaperStore(appContext)
     private val wallpaperIoExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-WallpaperIO").apply { isDaemon = true }
