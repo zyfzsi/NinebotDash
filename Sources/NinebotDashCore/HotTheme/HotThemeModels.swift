@@ -99,6 +99,9 @@ public struct HotThemeManifest: Codable, Equatable, Sendable {
     public let assets: [String]
     public let capabilities: HotThemeCapabilityFlags
     public let mirrors: [String]
+    /// 可选平台白名单（`android` / `ios` / `macos` / `all`）。为空或含 `all` 表示全平台可用。
+    /// 例：依赖 Android 媒体桥的热主题声明 `["android"]`，iOS 端禁止安装与展示。
+    public let platforms: [String]?
 
     public init(
         schemaVersion: Int = HotThemeManifest.currentSchemaVersion,
@@ -122,7 +125,8 @@ public struct HotThemeManifest: Codable, Equatable, Sendable {
         preview: String? = nil,
         assets: [String] = [],
         capabilities: HotThemeCapabilityFlags = HotThemeCapabilityFlags(),
-        mirrors: [String] = []
+        mirrors: [String] = [],
+        platforms: [String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -146,6 +150,37 @@ public struct HotThemeManifest: Codable, Equatable, Sendable {
         self.assets = assets
         self.capabilities = capabilities
         self.mirrors = mirrors
+        self.platforms = platforms
+    }
+
+    /// 解析后的平台集合：缺省 / 含 `all` 时为全平台。
+    public var supportedPlatforms: Set<String> {
+        let normalized = (platforms ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        if normalized.isEmpty || normalized.contains("all") {
+            return ["ios", "android", "macos"]
+        }
+        return Set(normalized)
+    }
+
+    public func supports(platform: String) -> Bool {
+        supportedPlatforms.contains(platform.lowercased())
+    }
+
+    /// 当前编译宿主平台（Swift 包只面向 iOS / macOS）。
+    public static var currentPlatform: String {
+        #if os(iOS)
+        return "ios"
+        #elseif os(macOS)
+        return "macos"
+        #else
+        return "ios"
+        #endif
+    }
+
+    public var supportsCurrentPlatform: Bool {
+        supports(platform: HotThemeManifest.currentPlatform)
     }
 
     public var isLightAppearance: Bool {
@@ -406,6 +441,8 @@ public struct ThemeRegistryEntry: Codable, Equatable, Sendable, Identifiable {
     public let packageSizeBytes: Int
     public let capabilities: HotThemeCapabilityFlags
     public let files: [ThemeRegistryFileDigest]
+    /// 可选平台白名单（由索引生成端从主题清单透传）；缺省表示全平台。
+    public let platforms: [String]?
 
     public init(
         installId: String,
@@ -434,7 +471,8 @@ public struct ThemeRegistryEntry: Codable, Equatable, Sendable, Identifiable {
         previewPath: String? = nil,
         packageSizeBytes: Int = 0,
         capabilities: HotThemeCapabilityFlags = HotThemeCapabilityFlags(),
-        files: [ThemeRegistryFileDigest] = []
+        files: [ThemeRegistryFileDigest] = [],
+        platforms: [String]? = nil
     ) {
         self.installId = installId
         self.id = id
@@ -463,9 +501,18 @@ public struct ThemeRegistryEntry: Codable, Equatable, Sendable, Identifiable {
         self.packageSizeBytes = packageSizeBytes
         self.capabilities = capabilities
         self.files = files
+        self.platforms = platforms
     }
 
     public var stableKey: String { installId }
+
+    public var supportsCurrentPlatform: Bool {
+        let normalized = (platforms ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        if normalized.isEmpty || normalized.contains("all") { return true }
+        return normalized.contains(HotThemeManifest.currentPlatform)
+    }
 
     public var resolvedStyleTags: [ThemeStyleTag] {
         var result: [ThemeStyleTag] = []

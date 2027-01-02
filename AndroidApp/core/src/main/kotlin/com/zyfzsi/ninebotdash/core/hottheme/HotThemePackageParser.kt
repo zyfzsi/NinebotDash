@@ -331,6 +331,7 @@ object HotThemePackageParser {
             SafeZipExtractor.sanitizeRelativePath(it, allowDirectoryTrailingSlash = false)
         }
         val caps = HotThemeCapabilityFlags.fromJsonMap(root["capabilities"] as? Map<String, Any?>)
+        val platforms = (parseStringArray(root["platforms"]) ?: emptyList()).map { it.lowercase() }.filter { it.isNotEmpty() }
 
         return HotThemeManifest(
             schemaVersion = schema,
@@ -354,7 +355,8 @@ object HotThemePackageParser {
             preview = preview,
             assets = assets,
             capabilities = caps,
-            mirrors = mirrors
+            mirrors = mirrors,
+            platforms = platforms
         )
     }
 
@@ -425,7 +427,8 @@ object HotThemePackageParser {
                     nitroOpaqueTakeover = boolFlag("nitroOpaqueTakeover", false),
                     customWallpaper = boolFlag("customWallpaper", false)
                 ),
-                mirrors = emptyList()
+                mirrors = emptyList(),
+                platforms = splitCsv("platforms", emptyList()).map { it.lowercase() }.filter { it.isNotEmpty() }
             )
             return Triple(manifest, path, data)
         }

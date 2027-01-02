@@ -68,10 +68,12 @@ my-ninebot-theme/
   },
   "mirrors": [
     "https://gitee.com/yourname/my-ninebot-theme"
-  ]
+  ],
+  "platforms": ["all"]
 }
 ```
 
+> `platforms`（可选）平台白名单数组：`android` / `ios` / `macos` / `all`。省略或含 `all` 表示全平台可用；声明白名单的主题只会在所列平台展示与安装（例如依赖 Android 通知媒体桥读取系统「正在播放」与逐字歌词的主题填 `["android"]`，iOS 端市场隐藏并拒绝安装）。
 > `tags` 可选值（最多 3 个）：`racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航）。  
 > `license` 为可选字段，协议由作者自由决定（如 `"UNLICENSED"`、`"MIT"`、`"GPL-3.0-only"` 等，省略时在官方索引中默认记为 `"UNLICENSED"`）。
 

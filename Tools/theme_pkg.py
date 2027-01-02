@@ -225,6 +225,14 @@ def validate_package(target: Path, subpath: str = "") -> Dict[str, object]:
         if not entry_file:
             raise ValueError("未找到含有效 // @ninebot-theme 元数据头的 .swift 源码")
 
+    platforms = manifest.get("platforms")
+    if platforms is not None:
+        allowed_platforms = {"android", "ios", "macos", "all"}
+        if not isinstance(platforms, list) or not platforms:
+            raise ValueError("platforms 须为非空字符串数组（android / ios / macos / all）")
+        for p in platforms:
+            if not isinstance(p, str) or p.strip().lower() not in allowed_platforms:
+                raise ValueError(f"platforms 含不支持的值：{p!r}（可选 android / ios / macos / all）")
     if not ID_PATTERN.match(theme_id):
         raise ValueError(f"非法主题 id（{theme_id}）：须为 2-32 位小写字母/数字/下划线且以字母开头")
     if theme_id in RESERVED_BUILTIN_IDS:

@@ -84,6 +84,10 @@ struct HotThemeMarketView: View {
     private var filteredMarketEntries: [ThemeRegistryEntry] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return registryEntries.filter { entry in
+            // 仅支持 Android 等非当前平台的主题在 iOS 商店直接隐藏（例如依赖 Android 通知媒体桥的音乐主题）。
+            if !entry.supportsCurrentPlatform {
+                return false
+            }
             if let tag = selectedTag, !entry.resolvedStyleTags.contains(tag) {
                 return false
             }
