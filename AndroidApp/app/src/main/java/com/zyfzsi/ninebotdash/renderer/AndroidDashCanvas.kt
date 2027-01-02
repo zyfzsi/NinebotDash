@@ -533,7 +533,7 @@ class AndroidDashCanvas(
         paint.style = Paint.Style.FILL
         paint.typeface = when (currentFontDesign) {
             DashFontDesign.MECHA -> typefaceProvider?.invoke(DashFontDesign.MECHA) ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            DashFontDesign.SERIF_OS -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            DashFontDesign.SERIF_OS -> typefaceProvider?.invoke(DashFontDesign.SERIF_OS) ?: Typeface.create(Typeface.SERIF, Typeface.BOLD)
             DashFontDesign.STANDARD -> typefaceFor(weight)
         }
         paint.textSize = size.toFloat()

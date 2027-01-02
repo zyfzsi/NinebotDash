@@ -126,8 +126,22 @@ data class HotThemeManifest(
     val preview: String? = null,
     val assets: List<String> = emptyList(),
     val capabilities: HotThemeCapabilityFlags = HotThemeCapabilityFlags(),
-    val mirrors: List<String> = emptyList()
+    val mirrors: List<String> = emptyList(),
+    /** 可选平台白名单（android / ios / macos / all）；为空或含 all 表示全平台。 */
+    val platforms: List<String> = emptyList()
 ) {
+    /** 解析后的平台集合：缺省或含 all 时为全平台。 */
+    val supportedPlatforms: Set<String>
+        get() {
+            val normalized = platforms.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            if (normalized.isEmpty() || normalized.contains("all")) {
+                return setOf("android", "ios", "macos")
+            }
+            return normalized.toSet()
+        }
+
+    fun supports(platform: String): Boolean = supportedPlatforms.contains(platform.lowercase())
+
     val isLightAppearance: Boolean
         get() = appearance.trim().equals("light", ignoreCase = true)
 
@@ -212,7 +226,8 @@ data class HotThemeManifest(
         "preview" to preview,
         "assets" to assets,
         "capabilities" to capabilities.toJsonMap(),
-        "mirrors" to mirrors
+        "mirrors" to mirrors,
+        "platforms" to platforms
     )
 
     companion object {

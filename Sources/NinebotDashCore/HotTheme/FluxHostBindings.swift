@@ -59,6 +59,7 @@ public enum FluxHostObject {
     case nitroReading(NitroReading)
     case weatherReading(WeatherReading)
     case wallpaperPresentation(WallpaperPresentation)
+    case nowPlayingState(NowPlayingState)
     case nitroOverlayFX(NitroOverlayFXState)
     case nitroColorScheme(NitroColorScheme)
     case nitroEffectContext(NitroEffectContext)
@@ -1296,6 +1297,7 @@ public enum FluxHostBindings {
             case "nitro": return .hostObj(.nitroReading(s.nitro))
             case "vehicleGear": return .hostObj(.vehicleGear(s.vehicleGear))
             case "wallpaper": return .hostObj(.wallpaperPresentation(s.wallpaper))
+            case "nowPlaying": return .hostObj(.nowPlayingState(s.nowPlaying))
             case "displayedTripDistanceKm": return .double(s.displayedTripDistanceKm)
             case "usesVehicleTripDistance": return .bool(s.usesVehicleTripDistance)
             case "displayedTripDurationSec": return .double(s.displayedTripDurationSec)
@@ -1395,6 +1397,35 @@ public enum FluxHostBindings {
             case "dynamicRidingVeil": return .bool(wp.dynamicRidingVeil)
             case "imageLuminance": return .double(wp.imageLuminance)
             case "revision": return .int(wp.revision)
+            default: break
+            }
+        case .nowPlayingState(let np):
+            switch name {
+            case "hasMedia": return .bool(np.hasMedia)
+            case "title": return .string(np.title)
+            case "artist": return .string(np.artist)
+            case "album": return .string(np.album)
+            case "source": return .string(np.source)
+            case "isPlaying": return .bool(np.isPlaying)
+            case "durationSec": return .double(np.durationSec)
+            case "positionSec": return .double(np.positionSec)
+            case "trackKey": return .string(np.trackKey)
+            case "hasArtwork": return .bool(np.hasArtwork)
+            case "artworkRevision": return .int(np.artworkRevision)
+            case "hasLyrics": return .bool(np.hasLyrics)
+            case "lyricWordByWord": return .bool(np.lyricWordByWord)
+            case "lyricIndex": return .int(np.lyricIndex)
+            case "lyricLine": return .string(np.lyricLine)
+            case "lyricChars": return .array(FluxArrayBox(np.lyricChars.map { .string($0) }))
+            case "lyricAdv": return .array(FluxArrayBox(np.lyricAdv.map { .double($0) }))
+            case "lyricPrevChar": return .string(np.lyricPrevChar)
+            case "lyricCharCount": return .int(np.lyricCharCount)
+            case "lyricReveal": return .double(np.lyricReveal)
+            case "lyricLineProgress": return .double(np.lyricLineProgress)
+            case "lyricElapsed": return .double(np.lyricElapsed)
+            case "lyricDuration": return .double(np.lyricDuration)
+            case "lyricDone": return .bool(np.lyricDone)
+            case "lyricLineCount": return .int(np.lyricLineCount)
             default: break
             }
         case .nitroOverlayFX(let fx):

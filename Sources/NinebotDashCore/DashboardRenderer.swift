@@ -64,6 +64,8 @@ public final class DashboardRenderer {
     private var fontCache: [FontCacheKey: CTFont] = [:]
     private var mechaCGFontLoaded: Bool = false
     private var mechaCGFont: CGFont? = nil
+    private var serifCGFontLoaded: Bool = false
+    private var serifCGFont: CGFont? = nil
     private let imageCacheLock = NSLock()
     private var imageCache: [String: CachedSprite] = [:]
     private var imageCacheBytes: Int = 0
@@ -909,6 +911,52 @@ public final class DashboardRenderer {
         let design: DashFontDesign
     }
 
+    private func loadSerifCGFontLocked() -> CGFont? {
+        if serifCGFontLoaded {
+            return serifCGFont
+        }
+        serifCGFontLoaded = true
+        serifCGFont = loadBundledCGFont(named: "NotoSerifSC-Bold", ext: "otf")
+        return serifCGFont
+    }
+
+    private func loadBundledCGFont(named fileName: String, ext: String) -> CGFont? {
+        var candidateBundles: [Bundle] = []
+        #if SWIFT_PACKAGE
+        candidateBundles.append(Bundle.module)
+        #endif
+        candidateBundles.append(Bundle.main)
+        candidateBundles.append(Bundle(for: DashboardRenderer.self))
+
+        let fm = FileManager.default
+        let targetName = "\(fileName).\(ext)"
+        var fontURL: URL? = nil
+        for bundle in candidateBundles {
+            if let resRoot = bundle.url(forResource: "Resources", withExtension: nil),
+               let enumerator = fm.enumerator(
+                   at: resRoot,
+                   includingPropertiesForKeys: [.isRegularFileKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for case let url as URL in enumerator where url.lastPathComponent == targetName {
+                    fontURL = url
+                    break
+                }
+            }
+            if fontURL != nil { break }
+            if let direct = bundle.url(forResource: fileName, withExtension: ext) {
+                fontURL = direct
+                break
+            }
+        }
+        guard let url = fontURL,
+              let data = try? Data(contentsOf: url),
+              let provider = CGDataProvider(data: data as CFData) else {
+            return nil
+        }
+        return CGFont(provider)
+    }
+
     private func loadMechaCGFontLocked() -> CGFont? {
         if mechaCGFontLoaded {
             return mechaCGFont
@@ -976,7 +1024,12 @@ public final class DashboardRenderer {
                 created = CTFontCreateWithName("DINCondensed-Bold" as CFString, roundedSize, nil)
             }
         case .serifOS:
-            created = CTFontCreateWithName("TimesNewRomanPS-BoldMT" as CFString, roundedSize, nil)
+            let serifCG = fontCacheLock.withLock { loadSerifCGFontLocked() }
+            if let serifCG {
+                created = CTFontCreateWithGraphicsFont(serifCG, roundedSize, nil, nil)
+            } else {
+                created = CTFontCreateWithName("TimesNewRomanPS-BoldMT" as CFString, roundedSize, nil)
+            }
         case .standard:
             #if canImport(UIKit)
             let uiWeight: UIFont.Weight

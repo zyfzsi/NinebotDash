@@ -51,7 +51,7 @@ public final class HotThemeStore: @unchecked Sendable {
     public func installedThemes() -> [InstalledHotTheme] {
         lock.withLock {
             installedOrder.compactMap { installedMap[$0] }
-        }
+        }.filter { $0.manifest.supportsCurrentPlatform }
     }
 
     public func installedTheme(for installId: String) -> InstalledHotTheme? {
@@ -296,6 +296,10 @@ public final class HotThemeStore: @unchecked Sendable {
         overrideInstallId: String? = nil
     ) throws -> InstalledHotTheme {
         let manifest = parsed.manifest
+        if !manifest.supportsCurrentPlatform {
+            let need = manifest.supportedPlatforms.sorted().joined(separator: " / ")
+            throw HotThemePackageError.invalidManifest("该主题仅支持 \(need) 平台，当前设备无法安装")
+        }
         let installId: String
         if let ov = overrideInstallId, ov.hasPrefix(ThemeSelection.hotPrefix) {
             installId = ov

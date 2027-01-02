@@ -397,6 +397,7 @@ public enum HotThemePackageParser {
         let tags = parseStringArray(root["tags"]) ?? []
         let assets = (parseStringArray(root["assets"]) ?? []).compactMap { try? SafeZipExtractor.sanitizeRelativePath($0, allowDirectoryTrailingSlash: false) }
         let mirrors = (parseStringArray(root["mirrors"]) ?? []).filter { $0.hasPrefix("https://") }
+        let platforms = parseStringArray(root["platforms"])?.map { $0.lowercased() }
         let nitroEntry = (root["nitroEntry"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let preview = (root["preview"] as? String).flatMap { try? SafeZipExtractor.sanitizeRelativePath($0, allowDirectoryTrailingSlash: false) }?.nilIfEmpty
 
@@ -436,7 +437,8 @@ public enum HotThemePackageParser {
             preview: preview,
             assets: assets,
             capabilities: caps,
-            mirrors: mirrors
+            mirrors: mirrors,
+            platforms: platforms
         )
     }
 
@@ -513,7 +515,10 @@ public enum HotThemePackageParser {
                     nitroOpaqueTakeover: parseBoolFlag("nitroOpaqueTakeover", default: false),
                     customWallpaper: parseBoolFlag("customWallpaper", default: false)
                 ),
-                mirrors: []
+                mirrors: [],
+                platforms: kv["platforms"].map { raw in
+                    raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+                }
             )
             return (manifest, path, data)
         }

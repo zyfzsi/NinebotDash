@@ -74,6 +74,9 @@ class AndroidDashboardRenderer(
     private val reactiveFX = ReactiveThemeState()
     private val nitroFX = NitroOverlayFXState()
     var nitroEffectOverride: NitroEffectOverride? = null
+    /** Host-side media bridge (music-focused hot themes). Null disables the `nowPlaying` feed cleanly. */
+    @Volatile
+    var nowPlayingSource: NowPlayingSource? = null
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
     private data class BoundWallpaper(
@@ -96,6 +99,9 @@ class AndroidDashboardRenderer(
     private var rawCanvas: Canvas = Canvas(bitmap)
     private var mechaTypefaceLoaded: Boolean = false
     private var mechaTypeface: Typeface? = null
+    // 固定衬线字体（Noto Serif CJK SC Bold 子集，随宿主打包）：音乐 / 歌词类热主题的 serifOS 不跟随手机默认字体。
+    private var serifTypefaceLoaded: Boolean = false
+    private var serifTypeface: Typeface? = null
     private val dashCanvas = AndroidDashCanvas(
         canvas = rawCanvas,
         screen = DashScreenProfile.FIVE_INCH,
@@ -105,6 +111,15 @@ class AndroidDashboardRenderer(
     private val jpegBuffer = ByteArrayOutputStream(65_536)
 
     private fun loadTypeface(design: DashFontDesign): Typeface? {
+        if (design == DashFontDesign.SERIF_OS) {
+            if (serifTypefaceLoaded) return serifTypeface
+            serifTypefaceLoaded = true
+            val assets = appContext?.assets ?: return null
+            serifTypeface = runCatching {
+                Typeface.createFromAsset(assets, "$THEME_ASSETS_ROOT/fonts/NotoSerifSC-Bold.otf")
+            }.getOrNull()
+            return serifTypeface
+        }
         if (design != DashFontDesign.MECHA) return null
         if (mechaTypefaceLoaded) return mechaTypeface
         mechaTypefaceLoaded = true
@@ -229,8 +244,15 @@ class AndroidDashboardRenderer(
         }
     }
 
+    private fun TelemetrySnapshot.withNowPlayingFeed(): TelemetrySnapshot {
+        val src = nowPlayingSource ?: return this
+        val np = runCatching { src.snapshot() }.getOrNull() ?: return this
+        return copy(nowPlaying = np)
+    }
+
     private fun loadSprite(name: String): Bitmap? {
         if (name == "__nav_map_backdrop") return dynamicMapBackdrop
+        if (name == "__now_playing_artwork") return nowPlayingSource?.artwork()
         spriteCache[name]?.let { return it }
         if (missingSprites.contains(name)) return null
         if (name.startsWith("__hot__/")) {
@@ -324,7 +346,7 @@ class AndroidDashboardRenderer(
         } else {
             snapshot
         }
-        val effectiveSnapshot = wallpaperSnapshot.withDashboardSpeedLimit()
+        val effectiveSnapshot = wallpaperSnapshot.withNowPlayingFeed().withDashboardSpeedLimit()
         dashCanvas.bind(
             newCanvas = rawCanvas,
             newScreen = screenProfile,
@@ -483,7 +505,7 @@ class AndroidDashboardRenderer(
         } else {
             snapshot
         }
-        val effectiveSnapshot = wallpaperSnapshot.withDashboardSpeedLimit()
+        val effectiveSnapshot = wallpaperSnapshot.withNowPlayingFeed().withDashboardSpeedLimit()
         dashCanvas.bind(
             newCanvas = rawCanvas,
             newScreen = screenProfile,
