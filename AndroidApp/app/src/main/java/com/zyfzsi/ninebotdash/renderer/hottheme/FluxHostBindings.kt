@@ -1082,6 +1082,7 @@ object FluxHostBindings {
             "hasArtwork" -> FluxValue.BoolVal(obj.hasArtwork)
             "artworkRevision" -> FluxValue.IntVal(obj.artworkRevision)
             "hasLyrics" -> FluxValue.BoolVal(obj.hasLyrics)
+            "lyricWordByWord" -> FluxValue.BoolVal(obj.lyricWordByWord)
             "lyricIndex" -> FluxValue.IntVal(obj.lyricIndex)
             "lyricLine" -> FluxValue.StringVal(obj.lyricLine)
             "lyricChars" -> FluxValue.ArrayVal(FluxArrayBox(obj.lyricChars.mapTo(ArrayList()) { FluxValue.StringVal(it) }))

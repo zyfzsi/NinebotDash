@@ -1413,6 +1413,7 @@ public enum FluxHostBindings {
             case "hasArtwork": return .bool(np.hasArtwork)
             case "artworkRevision": return .int(np.artworkRevision)
             case "hasLyrics": return .bool(np.hasLyrics)
+            case "lyricWordByWord": return .bool(np.lyricWordByWord)
             case "lyricIndex": return .int(np.lyricIndex)
             case "lyricLine": return .string(np.lyricLine)
             case "lyricChars": return .array(FluxArrayBox(np.lyricChars.map { .string($0) }))

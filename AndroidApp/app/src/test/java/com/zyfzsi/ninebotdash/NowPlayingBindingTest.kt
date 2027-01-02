@@ -29,6 +29,7 @@ class NowPlayingBindingTest {
             hasArtwork = true,
             artworkRevision = 3,
             hasLyrics = true,
+            lyricWordByWord = true,
             lyricIndex = 2,
             lyricLine = "这世界因为你变温暖",
             lyricChars = listOf("这", "世", "界", "因", "为", "你", "变", "温", "暖"),
@@ -53,6 +54,7 @@ class NowPlayingBindingTest {
         assertEquals(2, (FluxHostBindings.getHostProperty(obj, "lyricIndex", 1) as FluxValue.IntVal).v)
         assertEquals(4.5, (FluxHostBindings.getHostProperty(obj, "lyricReveal", 1) as FluxValue.DoubleVal).v, 1e-9)
         assertFalse((FluxHostBindings.getHostProperty(obj, "lyricDone", 1) as FluxValue.BoolVal).v)
+        assertTrue((FluxHostBindings.getHostProperty(obj, "lyricWordByWord", 1) as FluxValue.BoolVal).v)
         val chars = (FluxHostBindings.getHostProperty(obj, "lyricChars", 1) as FluxValue.ArrayVal).box.elements
         assertEquals(9, chars.size)
         assertEquals("暖", (chars[8] as FluxValue.StringVal).v)

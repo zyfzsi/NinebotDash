@@ -599,6 +599,7 @@ public struct NowPlayingState: Equatable, Sendable {
     public var hasArtwork: Bool
     public var artworkRevision: Int
     public var hasLyrics: Bool
+    public var lyricWordByWord: Bool
     public var lyricIndex: Int
     public var lyricLine: String
     public var lyricChars: [String]
@@ -625,6 +626,7 @@ public struct NowPlayingState: Equatable, Sendable {
         hasArtwork: Bool = false,
         artworkRevision: Int = 0,
         hasLyrics: Bool = false,
+        lyricWordByWord: Bool = false,
         lyricIndex: Int = -1,
         lyricLine: String = "",
         lyricChars: [String] = [],
@@ -650,6 +652,7 @@ public struct NowPlayingState: Equatable, Sendable {
         self.hasArtwork = hasArtwork
         self.artworkRevision = artworkRevision
         self.hasLyrics = hasLyrics
+        self.lyricWordByWord = lyricWordByWord
         self.lyricIndex = lyricIndex
         self.lyricLine = lyricLine
         self.lyricChars = lyricChars
